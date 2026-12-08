@@ -56,7 +56,8 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
   Promise.all([import(base + "firebase-app.js"), import(base + "firebase-auth.js"), import(base + "firebase-firestore.js")]).then(function(m){
     FB.app = m[0]; FB.auth = m[1]; FB.cfg = cfg; var app0 = m[0].initializeApp(cfg); auth = m[1].getAuth(app0); F = m[2]; db = F.getFirestore(app0);
     if(cfg.emulator){ m[1].connectAuthEmulator(auth, "http://" + cfg.emulator + ":9099", { disableWarnings: true }); F.connectFirestoreEmulator(db, cfg.emulator, 8085); }
-    return (auth.currentUser ? Promise.resolve(auth.currentUser) : m[1].signInAnonymously(auth).then(function(c){ return c.user; }));
+    /* wait for the saved login to be restored first (see app.js fbT): never replace a saved login with a new anonymous uid */
+    return (auth.authStateReady ? auth.authStateReady() : new Promise(function(ok){ var off = m[1].onAuthStateChanged(auth, function(){ off(); ok(); }); })).then(function(){ return auth.currentUser ? auth.currentUser : m[1].signInAnonymously(auth).then(function(c){ return c.user; }); });
   }).then(function(u){ uid = u.uid;
     F.onSnapshot(F.doc(db, "regs", code), function(d){ reg = d.exists() ? d.data() : null; if(!reg) return fail("No registration " + code + ". Check the link with the match organiser."); paint(); }, function(e){ fail("Could not load the registration: " + e.message); });
     F.onSnapshot(F.collection(db, "regs", code, "counts"), function(q){ counts = {}; q.docs.forEach(function(d){ counts[d.id] = d.data().n; }); paint(); }, function(){});

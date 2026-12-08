@@ -98,9 +98,11 @@ function hostRefresh(){
     var u = t.auth.currentUser;
     if(!u || u.isAnonymous){ if(HOST.uid){ HOST = { uid: "", email: "", name: HOST.name || "", ok: false, state: "" }; hostSave(); } return; }
     HOST.uid = u.uid; HOST.email = String(u.email || HOST.email || "");
-    return t.isHost(u.uid).then(function(ok){ HOST.ok = !!ok; HOST.state = ok ? "ok" : "waiting"; hostSave(); });
+    return t.isHost(u.uid).then(function(ok){ HOST.ok = !!ok; HOST.state = ok ? "ok" : "waiting"; hostSave(); regRewatch(t); });
   }).catch(function(){});
 }
+/* the registration listeners were opened with whatever login existed then; a Firestore listener that was refused ("permission") is dead for good, so re-open them when the login (uid) changes */
+function regRewatch(t){ try{ var id = t.refreshUid ? t.refreshUid() : t.uid; if(REG.code && REGRT.uid !== id){ regUnwatch(); regWatch(); } }catch(e){} }
 function hostCard(){
   if(!window.sqFirebaseReady()) return "";
   var h = '<div class="card" id="hostCard"><h2>Match director</h2>', m = HOSTRT.msg ? '<div class="small"><b>' + esc(HOSTRT.msg) + '</b></div>' : "";
@@ -124,7 +126,7 @@ function hostBind(){
   if($("hostShowIn") || $("hostShowNew")){ ["hostShowIn","hostShowNew"].forEach(function(id){ var b = $(id); if(b) b.onclick = function(){ HOSTRT.view = id === "hostShowIn" ? "in" : "new"; HOSTRT.msg = ""; render(); }; }); }
   if($("hostBack")) $("hostBack").onclick = function(){ HOSTRT.view = ""; HOSTRT.msg = ""; render(); };
   if($("hostCheck")) $("hostCheck").onclick = function(){ HOSTRT.msg = ""; g(hostRefresh().then(function(){ HOSTRT.msg = HOST.state === "ok" ? "This phone is signed in as a match director." : (HOST.state === "waiting" ? "Not on the match director list yet." : "Not signed in."); })); };
-  if($("hostOut")) $("hostOut").onclick = function(){ uiConfirm("Sign out as match director?", { ok: "Sign out", danger: true }).then(function(ok){ if(!ok) return; g(fbT().then(function(t){ return t.signOut(); }).then(function(){ HOST = { uid: "", email: "", name: HOST.name || "", ok: false, state: "" }; hostSave(); HOSTRT.view = ""; HOSTRT.msg = "Signed out."; })); }); };
+  if($("hostOut")) $("hostOut").onclick = function(){ uiConfirm("Sign out as match director?", { ok: "Sign out", danger: true }).then(function(ok){ if(!ok) return; g(fbT().then(function(t){ return t.signOut(); }).then(function(){ HOST = { uid: "", email: "", name: HOST.name || "", ok: false, state: "" }; hostSave(); HOSTRT.view = ""; HOSTRT.msg = "Signed out."; if(REG.code){ regUnwatch(); regWatch(); } })); }); };
   if($("hostGo")) $("hostGo").onclick = function(){
     var v = HOSTRT.view, email = ($("hostEmail").value || "").trim(), pw = $("hostPw").value || "", nm = v === "new" ? ($("hostNm").value || "").replace(/\s+/g, " ").trim().slice(0, 80) : (HOST.name || "");
     HOSTRT.msg = "";
@@ -147,7 +149,8 @@ function fbT(){
   FBX = Promise.all([import(base + "firebase-app.js"), import(base + "firebase-auth.js"), import(base + "firebase-firestore.js")]).then(function(m){
     var app = m[0].initializeApp(cfg), auth = m[1].getAuth(app), F = m[2], db = F.getFirestore(app);
     if(cfg.emulator){ m[1].connectAuthEmulator(auth, "http://" + cfg.emulator + ":9099", { disableWarnings: true }); F.connectFirestoreEmulator(db, cfg.emulator, 8085); }
-    return (auth.currentUser ? Promise.resolve(auth.currentUser) : m[1].signInAnonymously(auth).then(function(c){ return c.user; })).then(function(u){
+    /* wait for the saved login to be restored from storage first: currentUser is null until then, and signing in anonymously here would replace a director's email login with a brand-new uid */
+    return (auth.authStateReady ? auth.authStateReady() : new Promise(function(ok){ var off = m[1].onAuthStateChanged(auth, function(){ off(); ok(); }); })).then(function(){ return auth.currentUser ? auth.currentUser : m[1].signInAnonymously(auth).then(function(c){ return c.user; }); }).then(function(u){
       var t = { F: F, db: db, uid: u.uid, auth: auth };
       t.refreshUid = function(){ t.uid = auth.currentUser ? auth.currentUser.uid : ""; return t.uid; };
       t.isHost = function(id){ return F.getDoc(F.doc(db, "hosts", id)).then(function(d){ return d.exists(); }); };

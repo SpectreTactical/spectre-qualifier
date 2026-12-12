@@ -50,8 +50,8 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
   if(!tok){ try{ tok = regCleanTok(localStorage.getItem(KEY)); }catch(e){} }
   var editLink = function(){ return location.origin + location.pathname + "?m=" + code + "&t=" + tok; };
   function fail(t){ app.innerHTML = '<div class="card msg err">' + esc(t) + '</div>'; }
-  if(!/^[A-Z0-9]{6,8}$/.test(code)) return fail("This registration link is incomplete. Ask the match organiser for the link.");
-  if(!window.sqFirebaseReady()) return fail("Online registration for the qualifier is not set up yet. Ask the match organiser.");
+  if(!/^[A-Z0-9]{6,8}$/.test(code)) return fail("This registration link is incomplete. Ask the match director for the link.");
+  if(!window.sqFirebaseReady()) return fail("Online registration for the qualifier is not set up yet. Ask the match director.");
   var cfg = window.sqFirebaseConfig(), base = window.SQ_FIREBASE_SDK;
   Promise.all([import(base + "firebase-app.js"), import(base + "firebase-auth.js"), import(base + "firebase-firestore.js")]).then(function(m){
     FB.app = m[0]; FB.auth = m[1]; FB.cfg = cfg; var app0 = m[0].initializeApp(cfg); auth = m[1].getAuth(app0); F = m[2]; db = F.getFirestore(app0);
@@ -59,20 +59,20 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
     /* wait for the saved login to be restored first (see app.js fbT): never replace a saved login with a new anonymous uid */
     return (auth.authStateReady ? auth.authStateReady() : new Promise(function(ok){ var off = m[1].onAuthStateChanged(auth, function(){ off(); ok(); }); })).then(function(){ return auth.currentUser ? auth.currentUser : m[1].signInAnonymously(auth).then(function(c){ return c.user; }); });
   }).then(function(u){ uid = u.uid;
-    F.onSnapshot(F.doc(db, "regs", code), function(d){ reg = d.exists() ? d.data() : null; if(!reg) return fail("No registration " + code + ". Check the link with the match organiser."); paint(); }, function(e){ fail("Could not load the registration: " + e.message); });
+    F.onSnapshot(F.doc(db, "regs", code), function(d){ reg = d.exists() ? d.data() : null; if(!reg) return fail("No registration " + code + ". Check the link with the match director."); paint(); }, function(e){ fail("Could not load the registration: " + e.message); });
     F.onSnapshot(F.collection(db, "regs", code, "counts"), function(q){ counts = {}; q.docs.forEach(function(d){ counts[d.id] = d.data().n; }); paint(); }, function(){});
     if(ORG) watchEntries();
     if(ORG) checkIfAdmin(uid).then(function(){ paint(); });
     if(tok) return F.getDoc(F.doc(db, "regs", code, "entries", tok)).then(function(d){ mine = d.exists() ? d.data() : null; if(!mine) tok = ""; return (!mine ? Promise.resolve(null) : regLoadPrivate(F, db, code, tok).then(function(pv){ privMine = pv; privTried = tok; privLoaded = true; }, function(){ privTried = tok; privLoaded = false; })); }).then(function(){ paint(); });
   }).catch(function(e){ fail("Could not connect (" + (e && e.message || e) + "). Check your signal and reload."); });
-  window.SSREG = { get state(){ return { reg: reg, counts: counts, mine: mine, tok: tok, msg: msg, uid: uid, org: ORG, orgEntries: orgEntries, hasPrivate: !!(privMine && (privMine.idNumber || privMine.cell)), isAdmin: !!admin.uid, privCount: admin.map ? Object.keys(admin.map).length : 0 }; } };
+  if(window.SQ_TEST_HOOKS === true) window.SSREG = { get state(){ return { reg: reg, counts: counts, mine: mine, tok: tok, msg: msg, uid: uid, org: ORG, orgEntries: orgEntries, hasPrivate: !!(privMine && (privMine.idNumber || privMine.cell)), isAdmin: !!admin.uid, privCount: admin.map ? Object.keys(admin.map).length : 0 }; } };
   var dir = { err: "", busy: false, unsubEnt: null };
   function hostUidOf(d){ return String(d && d.hostUid || ""); }
   function isOrgNow(){ if(!reg) return false; var h = hostUidOf(reg); return h ? h === uid : reg.createdBy === uid; }
-  function hostHeldMsg(d){ var n = String(d && d.hostName || "").trim(); return "This already has a main phone" + (n ? " (" + n + ")" : " (another director)") + ". They keep it until they release it. There is no mid-shoot handover."; }
+  function hostHeldMsg(d){ var n = String(d && d.hostName || "").trim(); return "This already has a main phone" + (n ? " (" + n + ")" : " (another match director)") + ". They keep it until they release it. There is no mid-shoot handover."; }
   function watchEntries(){
     if(dir.unsubEnt){ try{ dir.unsubEnt(); }catch(e){} dir.unsubEnt = null; }
-    dir.unsubEnt = F.onSnapshot(F.collection(db, "regs", code, "entries"), function(q){ orgEntries = q.docs.map(function(d){ var e = d.data(); e.tok = d.id; return e; }); orgErr = ""; paint(); }, function(){ orgEntries = null; orgErr = "This page can only list the entries once this phone is the organiser (the phone that created the registration, or a signed-in match director who has taken it)."; paint(); });
+    dir.unsubEnt = F.onSnapshot(F.collection(db, "regs", code, "entries"), function(q){ orgEntries = q.docs.map(function(d){ var e = d.data(); e.tok = d.id; return e; }); orgErr = ""; paint(); }, function(){ orgEntries = null; orgErr = "This page can only list the entries once this phone is the match director (the phone that created the registration, or a signed-in match director who has taken it)."; paint(); });
   }
   function directorTake(){
     return F.getDoc(F.doc(db, "hosts", uid)).then(function(d){
@@ -122,20 +122,20 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
     if(!ORG) return "";
     if(!isOrgNow() || orgErr){
       var held = !!(reg && hostUidOf(reg) && hostUidOf(reg) !== uid);
-      var h0 = '<div class="card msg warn"><b>Organiser: indemnity forms</b><br>';
+      var h0 = '<div class="card msg warn"><b>Match director: indemnity forms</b><br>';
       if(held) h0 += esc(hostHeldMsg(reg));
       else {
-        h0 += 'This registration was created on another phone, or this browser is not the organiser. A listed match director can take it for the day. ID and cell numbers still need a club admin sign-in.</p>';
+        h0 += 'This registration was created on another phone, or this browser is not the match director. A listed match director can take it for the day. ID and cell numbers still need a club admin sign-in.</p>';
         if(dir.err) h0 += '<div class="msg err">' + esc(dir.err) + '</div>';
-        h0 += '<label for="dirEmail">Director email</label><input id="dirEmail" type="email" autocomplete="username">';
+        h0 += '<label for="dirEmail">Match director email</label><input id="dirEmail" type="email" autocomplete="username">';
         h0 += '<label for="dirPw">Password</label><input id="dirPw" type="password" autocomplete="current-password">';
-        h0 += '<button type="button" id="dirInB" style="margin-top:8px">Sign in and take as director</button>';
+        h0 += '<button type="button" id="dirInB" style="margin-top:8px">Sign in and take as match director</button>';
       }
       return h0 + '</div>';
     }
     var act = (orgEntries || []).filter(function(x){ return x.status === "active"; }).length;
     var nPriv = admin.map ? Object.keys(admin.map).length : 0;
-    var h = '<div class="card"><h2>Organiser: indemnity forms</h2><p class="small muted">The club\'s Range Booking Register &amp; Indemnity Form with the date, match, squad, member numbers and names filled in (' + act + ' active entr' + (act === 1 ? "y" : "ies") + ', plus a blank sheet for walk-ins). Signatures are left blank.';
+    var h = '<div class="card"><h2>Match director: indemnity forms</h2><p class="small muted">The club\'s Range Booking Register &amp; Indemnity Form with the date, match, squad, member numbers and names filled in (' + act + ' active entr' + (act === 1 ? "y" : "ies") + ', plus a blank sheet for walk-ins). Signatures are left blank.';
     if(admin.uid) h += ' ID and cell numbers are filled in for the ' + nPriv + ' shooter' + (nPriv === 1 ? "" : "s") + ' who opted in.</p>';
     else h += ' ID and contact numbers stay blank unless you sign in as a club admin (they are stored only when a shooter opts in).</p>';
     h += '<div class="grid2"><button type="button" class="primary" id="indAll"' + (orgEntries ? "" : " disabled") + '>Indemnity forms (PDF)</button><button type="button" id="indSq"' + (orgEntries ? "" : " disabled") + '>Per squad (PDF)</button></div>';
@@ -163,7 +163,7 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
       adminSignIn(email, pw).then(function(){ admin.busy = false; paint(); }, function(e){ admin.busy = false; admin.err = /user-not-found|wrong-password|invalid-credential|invalid-email/i.test(String(e && e.code || e && e.message || e)) ? "That email and password do not match an admin account." : (e && e.message || String(e)); paint(); }); };
     var dbn = document.getElementById("dirInB");
     if(dbn) dbn.onclick = function(){ if(dir.busy) return; var email = val("dirEmail"), pw = (document.getElementById("dirPw") || {}).value || "";
-      if(!email || !pw){ dir.err = "Enter the director email and password."; paint(); return; }
+      if(!email || !pw){ dir.err = "Enter the match director email and password."; paint(); return; }
       dir.busy = true; dbn.disabled = true; dbn.textContent = "Signing in…";
       directorSignIn(email, pw).then(function(){ dir.busy = false; dir.err = ""; paint(); }, function(e){ dir.busy = false; dir.err = /not on the match director list|already has a main phone/.test(String(e && e.message || e)) ? (e.message || String(e)) : /invalid-credential|wrong-password|user-not-found|invalid-email/i.test(String(e && e.code || e && e.message || e)) ? "That email and password do not match a club login." : (e && e.message || String(e)); paint(); }); };
     var pb = document.getElementById("purgePrivB");
@@ -185,20 +185,19 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
     if(msg) h += '<div class="card msg ' + (msg.k || "ok") + '">' + msg.h + '</div>';
     if(mine){
       var sqn = reg.squads[mine.squad] ? reg.squads[mine.squad].n : "";
-      h += '<div class="card"><h2>Your entry</h2>' + (act ? '<div><b>' + esc(mine.first + " " + mine.last) + '</b> · ' + esc(sqn) + ' · ' + esc(regDivsText(mine)) + '</div>' : '<div class="msg warn">' + (mine.status === "removed" ? "The organiser removed this entry. Contact them if this is a mistake." : "You cancelled this entry.") + '</div>') +
+      h += '<div class="card"><h2>Your entry</h2>' + (act ? '<div><b>' + esc(mine.first + " " + mine.last) + '</b> · ' + esc(sqn) + ' · ' + esc(regDivsText(mine)) + '</div>' : '<div class="msg warn">' + (mine.status === "removed" ? "The match director removed this entry. Contact them if this is a mistake." : "You cancelled this entry.") + '</div>') +
         '<p class="small">Private edit link – keep it to change or cancel your entry until registration closes (do not share it):<br><code id="editLink">' + esc(editLink()) + '</code></p><button type="button" id="copyB">Copy my edit link</button></div>';
     }
     var canEdit = open && (!mine || mine.status !== "removed");
     if(canEdit){
       var byDisc = { handgun: [], shotgun: [], rifle: [] }, fd = regEntryDivs(f);
       if(reg.disc) REG_DISCS.forEach(function(k){ byDisc[k] = (reg.disc[k] || []).slice(); }); else reg.divisions.forEach(function(d){ byDisc[regDiscOfCode(regDivCode(d))].push(d); });
-      var divOpts = reg.divisions.map(function(d){ var c = regDivCode(d); return '<option value="' + esc(c) + '"' + (f.division === c ? " selected" : "") + '>' + esc(d) + '</option>'; }).join("");
       var opts = function(list, cur){ return '<option value="">– choose –</option>' + list.map(function(x){ return '<option' + (cur === x ? " selected" : "") + '>' + esc(x) + '</option>'; }).join(""); };
       h += '<div class="card"><h2>' + (mine ? (act ? "Change your entry" : "Enter again") : "Enter this match") + '</h2>' +
         '<div class="grid2"><div><label for="rFirst">Name</label><input id="rFirst" maxlength="60" autocomplete="given-name" value="' + esc(f.first) + '"></div><div><label for="rLast">Surname</label><input id="rLast" maxlength="60" autocomplete="family-name" value="' + esc(f.last) + '"></div></div>' +
         '<label class="agree' + (f.visitor ? " on" : "") + '" style="margin-top:10px"><input type="checkbox" id="rVisitor"' + (f.visitor ? " checked" : "") + '> Visitor (not a club member)</label>' +
         '<div id="rMemberW"' + (f.visitor ? " hidden" : "") + '><label for="rMember">SWPC member number</label><input id="rMember" maxlength="40" value="' + esc(f.member) + '"></div>' +
-        '<label for="rEmail">Email (optional – only the organiser sees it)</label><input id="rEmail" type="email" maxlength="120" autocomplete="email" value="' + esc(f.email) + '">' +
+        '<label for="rEmail">Email (optional – only the match director sees it)</label><input id="rEmail" type="email" maxlength="120" autocomplete="email" value="' + esc(f.email) + '">' +
         (function(){ var pv = privMine || {}, idv = (draft && draft.idNo != null) ? draft.idNo : (pv.idNumber || ""), cv = (draft && draft.cell != null) ? draft.cell : (pv.cell || ""), cons = draft ? !!draft.consent : !!(idv || cv);
           return '<div class="opt"><h3 style="margin:0 0 4px">ID and cell number (optional)</h3><p class="small muted" style="margin:0 0 8px">Used only to pre-fill the club indemnity form. Leave blank if you prefer not to. Stored securely; only club admins can read them.</p>' +
             '<label for="rId">SA ID number (or passport and country)</label><input id="rId" maxlength="20" inputmode="numeric" autocomplete="off" value="' + esc(idv) + '">' +
@@ -225,11 +224,11 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
     function paintPrivWarn(){ var w = document.getElementById("rPrivWarn"); if(!w) return; var msgs = regPrivWarn(val("rId"), val("rCell")); w.hidden = !msgs.length; w.textContent = msgs.join(" "); }
     ["rId", "rCell"].forEach(function(id){ var el = document.getElementById(id); if(el) el.oninput = paintPrivWarn; }); paintPrivWarn();
     var cl = document.getElementById("rConsent"); if(cl) cl.onchange = function(){ document.getElementById("rConsentL").classList.toggle("on", cl.checked); };
-    var x = document.getElementById("cancelB"); if(x) x.onclick = async function(){ if(await uiConfirm("Cancel your entry? Your squad slot is released. Any stored ID or cell number for this entry is also removed.")) { pendingPriv = { idNo: "", cell: "", consent: false }; commit({ status: "cancelled" }, "Your entry is cancelled. You can enter again with your edit link until registration closes."); } };
+    var x = document.getElementById("cancelB"); if(x) x.onclick = async function(){ if(await uiConfirm("Cancel your entry? Your squad slot is released. Any stored ID or cell number for this entry is also removed.")) { pendingPriv = { idNo: "", cell: "", consent: false, loaded: true }; commit({ status: "cancelled" }, "Your entry is cancelled. You can enter again with your edit link until registration closes."); } };
     Array.prototype.forEach.call(document.querySelectorAll(".sq input"), function(r){ r.onchange = function(){ Array.prototype.forEach.call(document.querySelectorAll(".sq"), function(l){ l.classList.toggle("on", l.querySelector("input").checked); }); }; });
   }
   function save(){
-    var sq = document.querySelector('input[name="rSq"]:checked'), pf = document.querySelector('input[name="rPf"]:checked');
+    var sq = document.querySelector('input[name="rSq"]:checked');
     var d = { first: val("rFirst"), last: val("rLast"), member: "", visitor: !!(document.getElementById("rVisitor") || {}).checked, email: val("rEmail"), division: "", pf: "minor", divs: {}, cls: val("rCls"), cat: val("rCat"), squad: sq ? sq.value : "", status: "active" };
     if(!d.visitor) d.member = val("rMember");
     REG_DISCS.forEach(function(k){ var v = val("rDiv_" + k); if(!v) return; d.divs[k] = { d: v }; if(k !== "shotgun"){ var p = document.querySelector('input[name="rPf_' + k + '"]:checked'); d.divs[k].pf = p ? p.value : "minor"; } });
@@ -250,7 +249,7 @@ code{word-break:break-all;background:#eef1f6;padding:2px 4px;border-radius:4px}
       if(!hold) job = Promise.resolve(privMine);
       else if(!hold.consent || (!hold.idNo && !hold.cell)) job = hold.loaded ? regSavePrivate(F, db, code, tok, "", "", uid, false) : Promise.resolve(privMine);
       else job = regSavePrivate(F, db, code, tok, hold.idNo, hold.cell, uid, true);
-      return job.then(function(pv){ privMine = pv; privTried = tok; privLoaded = true; draft = null; msg = { k: "ok", h: esc(okText) }; }, function(){ msg = { k: "ok", h: esc(okText) + " Your entry is saved, but the ID or cell number could not be stored. Try again or leave them blank." }; }); })
+      return job.then(function(pv){ privMine = pv; privTried = tok; privLoaded = true; draft = null; msg = { k: "ok", h: esc(okText) }; }, function(er){ var rm = !!(hold && (!hold.consent || (!hold.idNo && !hold.cell))); msg = { k: "ok", h: esc(okText) + (rm ? " Your entry is saved, but the stored ID or cell number could NOT be removed – it is still on file. Try again, or ask the match director." : " Your entry is saved, but the ID or cell number could not be stored. Try again or leave them blank.") + " (" + esc(String(er && er.message || er).slice(0, 120)) + ")" }; }); })
       .catch(function(e){ if(!mine) tok = ""; msg = { k: "err", h: esc(/permission/i.test(e.message) ? "Could not save – registration may have closed or the squad filled up. Reload and try again." : e.message) }; })
       .then(function(){ busy = false; paint(); window.scrollTo(0, 0); });
   }

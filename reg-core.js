@@ -77,13 +77,6 @@ function regSaveEntry(F, db, code, tok, patch, uid, asOrg){
     });
   });
 }
-function regCSV(reg, entries){
-  var q = function(v){ v = String(v == null ? "" : v); return /[",\n;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  var rows = [["First Name","Last Name","SWPC Member #","Visitor","Email","Handgun","Handgun PF","Shotgun","Rifle","Rifle PF","Class","Category","Squad","Status","Paid","Registered","Updated"]];
-  entries.forEach(function(e){ rows.push([e.first, e.last, e.member || "", e.visitor ? "yes" : "no", e.email].concat((function(d){ return [d.handgun ? d.handgun.d : "", d.handgun ? d.handgun.pf || "" : "", d.shotgun ? d.shotgun.d : "", d.rifle ? d.rifle.d : "", d.rifle ? d.rifle.pf || "" : ""]; })(regEntryDivs(e))).concat([ e.cls, e.cat, reg.squads[e.squad] ? reg.squads[e.squad].n : e.squad, e.status, e.paid ? "yes" : "no", e.createdAt, e.updatedAt])); });
-  return rows.map(function(r){ return r.map(q).join(","); }).join("\r\n") + "\r\n";
-}
-
 /* Optional SA ID + cell for the indemnity form only.
    Stored in regs/{CODE}/private/{TOKEN} (sibling of the entry, never on the entry doc).
    Registrants may create/update/delete their own; only club admins may list or purge.
@@ -116,7 +109,9 @@ function regPrivBody(id, cell, uid, prev){
 function regSavePrivate(F, db, code, tok, id, cell, uid, consent){
   var ref = regPrivRef(F, db, code, tok);
   id = String(id || "").trim().slice(0, 20); cell = String(cell || "").trim().slice(0, 20);
-  if(!consent || (!id && !cell)) return F.deleteDoc(ref).then(function(){ return null; }, function(){ return null; });
+  /* removing: look first (deleting a record that does not exist is refused by the rules). A failed read or delete REJECTS, so the caller
+     can say so and the previous private record is left exactly as it was – never report a removal that did not happen. */
+  if(!consent || (!id && !cell)) return F.getDoc(ref).then(function(d){ if(!d.exists()) return null; return F.deleteDoc(ref).then(function(){ return null; }); });
   return F.getDoc(ref).then(function(d){ return d.exists() ? d.data() : null; }, function(){ return null; }).then(function(prev){
     var body = regPrivBody(id, cell, uid, prev);
     return F.setDoc(ref, body).then(function(){ return body; });
@@ -135,7 +130,7 @@ function regPurgePrivate(F, db, code){
     return chain.then(function(){ return n; });
   });
 }
-/* Defence: drop ID / cell keys from a pack, backup or archive payload. Never log the values. */
+/* Defence: drop ID / cell keys from a pack, backup or archive payload. Never log the values. Used by the cloud backup (app.js cbScrub). */
 var IDCELL_KEY = /^(idno|idnum|idnumber|id_?number|said|rsaid|identity|identitynumber|passport|cell|cellno|cellphone|mobile|phone|tel|telephone|contact|contactno)$/i;
 function stripIdCell(o){
   if(Array.isArray(o)) return o.map(stripIdCell);
@@ -153,7 +148,8 @@ var INDEM = { rows: 10, lib: null,
   colY: { member: 33, name: 142, id: 362, cell: 516 },
   /* checkbox centres (glyph squares measured with PyMuPDF): arrival 6, departure 4 – the club does all of these, so all pre-ticked */
   boxX: [142.62, 156.17, 169.72, 183.27, 196.82, 210.37], arrY: 164.6, depY: 532.0, depN: 4,
-  timeIn: "09:00", timeOut: "16:30" };
+  timeIn: "09:00", timeOut: "16:30" }; /* defaults only: used when the registration has no valid timeIn / timeOut */
+function indemTime(v, def){ return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(String(v || "")) ? String(v) : def; }
 function indemLib(){
   if(window.PDFLib) return Promise.resolve(window.PDFLib);
   if(!INDEM.lib) INDEM.lib = new Promise(function(ok, no){ var s = document.createElement("script"); s.src = "indemnity-pdf.js"; s.onload = function(){ ok(window.PDFLib); }; s.onerror = function(){ INDEM.lib = null; no(new Error("Could not load the PDF maker – check the signal.")); }; document.head.appendChild(s); });
@@ -185,9 +181,9 @@ function indemBuild(reg, entries, perSquad, formBytes){
           cp.forEach(function(pg, i){
             out.addPage(pg); var p = pages[i];
             if(date){ pg.drawRectangle({ x: 93, y: 155, width: 18.5, height: 202, color: white }); t(pg, date, 106, 160, 10, 195); }
-            /* time in / out: white-out the HH:MM placeholders, write the defaults (match may override via reg.timeIn/timeOut) */
+            /* time in / out: white-out the HH:MM placeholders, write reg.timeIn / reg.timeOut (set by the match director; default 09:00 / 16:30) */
             pg.drawRectangle({ x: 93, y: 533, width: 18.5, height: 220, color: white });
-            var tin = /^\d{2}:\d{2}$/.test(reg.timeIn || "") ? reg.timeIn : INDEM.timeIn, tout = /^\d{2}:\d{2}$/.test(reg.timeOut || "") ? reg.timeOut : INDEM.timeOut;
+            var tin = indemTime(reg.timeIn, INDEM.timeIn), tout = indemTime(reg.timeOut, INDEM.timeOut);
             t(pg, tin, 106, 552, 10, 60); t(pg, "–".replace(/./, "-"), 106, 640, 10, 10); t(pg, tout, 106, 678, 10, 60);
             function tick(cx, cy){ var h = 2.6, o = { thickness: 1.3, color: ink }; pg.drawLine(Object.assign({ start: { x: cx - h, y: cy - h }, end: { x: cx + h, y: cy + h } }, o)); pg.drawLine(Object.assign({ start: { x: cx - h, y: cy + h }, end: { x: cx + h, y: cy - h } }, o)); }
             INDEM.boxX.forEach(function(x, k){ tick(x, INDEM.arrY); if(k < INDEM.depN) tick(x, INDEM.depY); });
@@ -203,7 +199,7 @@ function indemBuild(reg, entries, perSquad, formBytes){
 }
 /* runs on register.html (organiser view, ?m=CODE&org=1) – the scoring app no longer carries the filler */
 function indemSlug(s){ return String(s || "registration").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "registration"; }
-function indemSave(name, bytes){ var blob = new Blob([bytes], { type: "application/pdf" }), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); window.__lastIndem = { name: name, size: bytes.length }; }
+function indemSave(name, bytes){ var blob = new Blob([bytes], { type: "application/pdf" }), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); if(window.SQ_TEST_HOOKS === true) window.__lastIndem = { name: name, size: bytes.length }; }
 function indemWithPriv(entries, priv){
   priv = priv || {};
   return (entries || []).map(function(e){ var p = (e.tok && priv[e.tok]) || {}; return Object.assign({}, e, { idNumber: p.idNumber || e.idNumber || "", cell: p.cell || e.cell || "" }); });

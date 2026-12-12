@@ -19,10 +19,12 @@ var CLS = {}; CLASSES.forEach(function(c){ CLS[c.c] = c; }); window.CLS = CLS; /
 var FIREARM_GROUPS = { handgun: ["pistol", "revolver"], shotgun: ["shotgun"], rifle: ["modern", "legacy"] };
 var CATS = "Open, Lady, Junior, Senior, Super Senior";
 
-function blank(){ return { app: "spectre-qualifier", v: 1, match: { name: "", date: "", venue: "", qualId: "fam-tpc" }, shooters: [], scores: {}, tab: "match" }; }
+function newMid(){ var r = new Uint32Array(2); crypto.getRandomValues(r); return "m" + Date.now().toString(36) + r[0].toString(36) + r[1].toString(36).slice(0, 3); } /* cloud backup doc id for this match */
+function blank(){ return { app: "spectre-qualifier", v: 1, mid: newMid(), match: { name: "", date: "", venue: "", qualId: "fam-tpc" }, shooters: [], scores: {}, tab: "match" }; }
 var S = blank();
 try{ var raw = JSON.parse(localStorage.getItem(KEY) || "null"); if(raw && raw.app === "spectre-qualifier") S = Object.assign(blank(), E.stripPii(raw)); }catch(e){}
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify(E.stripPii(S))); }catch(e){ toast("Could not save on this phone – storage full?"); } }
+if(!/^[A-Za-z0-9_-]{4,64}$/.test(String(S.mid || ""))){ S.mid = newMid(); try{ localStorage.setItem(KEY, JSON.stringify(E.stripPii(S))); }catch(e){} }
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(E.stripPii(S))); }catch(e){ toast("Could not save on this phone – storage full?"); } try{ cbAfterSave(); }catch(e){} }
 var UI = { cur: null, work: null }; /* cur = shooter id open on the Score tab */
 
 var $ = function(id){ return document.getElementById(id); };
@@ -59,7 +61,7 @@ function matchTab(){
     '<ul class="plain small" style="margin-top:6px">' + q.stages.map(function(st){ return '<li><b>' + st.n + '. ' + esc(st.title) + '</b> · ' + E.stageRounds(st) + ' rds · ' + (st.parMode === "string" ? "par per string: " + st.strings.map(function(x){ return fp(x.par) + " s"; }).join(" / ") : "par " + fp(st.par) + " s" + (st.strings.length > 1 ? " (" + st.strings.length + " strings combined)" : "")) + '</li>'; }).join("") + '</ul>' +
     '<p class="tiny muted">Source: ' + esc(q.source) + '</p></div>';
   h += hostCard(); h += '<div class="card"><h2>Shooter registration (online)</h2><div id="regBox">' + regInner() + '</div></div>';
-  h += '<div class="card"><h2>This phone</h2><p class="small muted">Scores live on this phone only. Save a backup file after each squad.</p>' +
+  h += '<div class="card"><h2>This phone</h2><p class="small muted">Scores live on this phone. A signed-in match director also gets an automatic cloud backup (scores and names only, never ID, cell numbers or e-mails). Still save a backup file after each squad.</p>' + (window.sqFirebaseReady() ? '<div class="small" id="cbStat">' + cbStatText() + '</div>' : "") +
     '<div class="grid2"><button type="button" id="bkSave">Save backup file</button><button type="button" id="bkLoad">Load backup file…</button></div>' +
     '<button type="button" class="wide danger" style="margin-top:8px" id="newMatch">New match (clear this phone)…</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>';
   return h;
@@ -68,10 +70,10 @@ function bindMatch(){
   var on = function(id, k){ var el = $(id); if(el) el.onchange = function(){ S.match[k] = el.value.trim(); save(); render(); }; };
   on("mName", "name"); on("mDate", "date"); on("mVenue", "venue");
   var qs = $("mQual"); if(qs) qs.onchange = function(){ S.match.qualId = qs.value; save(); render(); };
-  $("bkSave").onclick = function(){ var d = E.stripPii({ app: "spectre-qualifier", kind: "backup", v: 1, savedAt: new Date().toISOString(), match: S.match, shooters: S.shooters, scores: S.scores }); download(slug(S.match.name || "qualifier") + "-backup.json", d); };
+  $("bkSave").onclick = function(){ var d = E.stripPii(backupObj()); download(slug(S.match.name || "qualifier") + "-backup.json", d); };
   $("bkLoad").onclick = function(){ $("bkFile").click(); };
   $("bkFile").onchange = function(){ var f = this.files[0]; if(!f) return; f.text().then(function(t){ var d = JSON.parse(t); if(!d || d.app !== "spectre-qualifier" || d.kind !== "backup") throw new Error("That is not a Spectre Qualifier backup file.");
-    return uiConfirm("Replace everything on this phone with the backup \"" + (d.match && d.match.name || "unnamed") + "\" (" + (d.shooters || []).length + " shooters)?", { ok: "Replace" }).then(function(ok){ if(!ok) return; d = E.stripPii(d); S.match = d.match || blank().match; S.shooters = d.shooters || []; S.scores = d.scores || {}; save(); render(); toast("Backup loaded"); }); })
+    return uiConfirm("Replace everything on this phone with the backup \"" + (d.match && d.match.name || "unnamed") + "\" (" + (d.shooters || []).length + " shooters)?", { ok: "Replace" }).then(function(ok){ if(!ok) return; d = E.stripPii(d); S.mid = /^[A-Za-z0-9_-]{4,64}$/.test(String(d.mid || "")) ? d.mid : newMid(); S.match = d.match || blank().match; S.shooters = d.shooters || []; S.scores = d.scores || {}; save(); render(); toast("Backup loaded"); }); })
     .catch(function(e){ uiAlert("Could not load the file: " + e.message); }); this.value = ""; };
   $("newMatch").onclick = function(){ uiConfirm("Clear this phone and start a new match? Save a backup file first – this cannot be undone.", { ok: "Clear", danger: true }).then(function(ok){ if(!ok) return; var t = S.tab; S = blank(); S.tab = t; save(); render(); }); };
   hostBind(); regBind();
@@ -88,7 +90,7 @@ function hostName(){ return String(HOST.name || HOST.email || "").replace(/@.*$/
 function hostUidOf(d){ return String(d && d.hostUid || ""); }
 function hostHeldByOther(d, id){ var h = hostUidOf(d); return !!(h && h !== id); }
 function isEffectiveHostDoc(d, id){ var h = hostUidOf(d); return !!(d && (h ? h === id : d.createdBy === id)); }
-function hostHeldMsg(d){ var n = String(d && d.hostName || "").trim(); return "This already has a main phone" + (n ? " (" + n + ")" : " (another director)") + ". They keep it until they release it. There is no mid-shoot handover."; }
+function hostHeldMsg(d){ var n = String(d && d.hostName || "").trim(); return "This already has a main phone" + (n ? " (" + n + ")" : " (another match director)") + ". They keep it until they release it. There is no mid-shoot handover."; }
 function hostClaimFields(){ return { hostUid: HOST.uid, hostName: hostName(), hostAt: new Date().toISOString() }; }
 function hostClearFields(){ return { hostUid: "", hostName: "", hostAt: "" }; }
 function hostErr(er){ var c = String(er && er.code || ""); return /invalid-credential|wrong-password|user-not-found|invalid-email/.test(c) ? "That email and password do not match a club login." : /email-already-in-use/.test(c) ? "That email already has a club login – sign in instead." : /weak-password/.test(c) ? "Use a password of at least 8 characters." : (er && er.message || String(er)); }
@@ -108,7 +110,7 @@ function hostCard(){
   var h = '<div class="card" id="hostCard"><h2>Match director</h2>', m = HOSTRT.msg ? '<div class="small"><b>' + esc(HOSTRT.msg) + '</b></div>' : "";
   if(HOST.uid){
     return h + '<div>Signed in as <b>' + esc(hostName() || HOST.email) + '</b></div><div class="small muted">' + esc(HOST.state === "ok" ? "This phone is signed in as a match director." : "Signed in, but this account is not on the match director list yet. Ask the club admin to add it in Firestore › hosts.") + '</div>' + m +
-      '<p class="small muted">A listed director can take a registration someone else created. This role does not grant access to ID or cell numbers.</p>' +
+      '<p class="small muted">A listed match director can take a registration someone else created. This role does not grant access to ID or cell numbers.</p>' +
       '<div class="grid2"><button type="button" id="hostCheck">Check status</button><button type="button" class="danger" id="hostOut">Sign out…</button></div></div>';
   }
   var v = HOSTRT.view;
@@ -206,7 +208,7 @@ function regInner(){
     '<details style="margin-top:10px"><summary>Entries (' + REGRT.entries.length + ')</summary><ul class="plain small">' + REGRT.entries.slice().sort(function(a, b){ return (a.last + a.first).localeCompare(b.last + b.first); }).map(function(e){
       var gone = e.status !== "active"; return '<li class="row" style="' + (gone ? "opacity:.55" : "") + '"><span class="grow"><b>' + esc(e.first + " " + e.last) + '</b>' + (gone ? " · " + esc(e.status) : "") + '<br>' + esc([r.squads[e.squad] ? r.squads[e.squad].n : "", regDivsText(e), e.cat, e.visitor ? "Visitor" : e.member ? "SWPC " + e.member : ""].filter(Boolean).join(" · ")) + '</span>' +
         (gone ? (e.status === "removed" ? '<button type="button" data-regrestore="' + esc(e.tok) + '">Restore</button>' : "") : '<label style="margin:0;font-weight:400"><input type="checkbox" style="width:auto" data-regpaid="' + esc(e.tok) + '"' + (e.paid ? " checked" : "") + '> Paid</label><button type="button" class="danger" data-regdel="' + esc(e.tok) + '">Remove</button>') + '</li>'; }).join("") + '</ul></details>' +
-    (hostOn() && hostUidOf(r) === (HOST.uid || "") ? '<button type="button" class="wide" style="margin-top:8px" id="regRelB">Release main phone…</button><p class="tiny muted">Release only if you prepared this registration and another director will run the day.</p>' : "") +
+    (hostOn() && hostUidOf(r) === (HOST.uid || "") ? '<button type="button" class="wide" style="margin-top:8px" id="regRelB">Release main phone…</button><p class="tiny muted">Release only if you prepared this registration and another match director will run the day.</p>' : "") +
     '<button type="button" class="wide" style="margin-top:10px" id="regForgetB">Forget on this phone</button>';
 }
 function regBind(){
@@ -215,8 +217,8 @@ function regBind(){
   box.onclick = function(e){ var b = e.target.closest("button"); if(!b) return;
     if(b.id === "regNewB") regForm();
     if(b.id === "regOpenB") uiPrompt("Registration code").then(function(v){ v = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(v)) return; regUnwatch(); REG = { code: v }; regSaveLocal(); REGRT.reg = null; regWatch(); regPaint(); });
-    if(b.id === "regTakeB") regClaim(REG.code).then(function(){ toast("This phone is the organiser for " + REG.code); regUnwatch(); regWatch(); regPaint(); }).catch(function(e){ uiAlert(e.message); });
-    if(b.id === "regRelB") uiConfirm("Release the main phone on registration " + REG.code + "? Another director can then take it.", { ok: "Release" }).then(function(ok){ if(!ok) return; return regRelease().then(function(){ toast("Main phone released"); regPaint(); }); }).catch(function(e){ uiAlert(e.message); });
+    if(b.id === "regTakeB") regClaim(REG.code).then(function(){ toast("This phone is the match director for " + REG.code); regUnwatch(); regWatch(); regPaint(); }).catch(function(e){ uiAlert(e.message); });
+    if(b.id === "regRelB") uiConfirm("Release the main phone on registration " + REG.code + "? Another match director can then take it.", { ok: "Release" }).then(function(ok){ if(!ok) return; return regRelease().then(function(){ toast("Main phone released"); regPaint(); }); }).catch(function(e){ uiAlert(e.message); });
     if(b.id === "regCopyB"){ var i = $("regLinkI"); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.reject()).then(function(){ toast("Link copied"); }, function(){ toast("Select the link and copy it"); }); }
     if(b.id === "regCloseB") regUpdate({ closed: !REGRT.reg.closed });
     if(b.id === "regImpB") regImport();
@@ -263,6 +265,7 @@ function regForm(){
   overlay('<h2>New shooter registration</h2><p class="small muted">For ' + esc(q.name) + '. Shooters get one link / QR. Entries go to the qualifier\'s own database, not the main Spectre Scoring one.</p>' +
     '<label>Match name</label><input id="rgName" maxlength="120" value="' + esc(S.match.name) + '"><div class="grid2"><div><label>Date</label><input id="rgDate" type="date" value="' + esc(mdt) + '"></div><div><label>Venue</label><input id="rgVenue" maxlength="120" value="' + esc(S.match.venue) + '"></div></div>' +
     '<label>Registration closes</label><input id="rgClose" type="datetime-local" value="' + esc(close) + '">' +
+    '<div class="grid2"><div><label>Indemnity form: time in</label><input id="rgTin" type="time" value="09:00"></div><div><label>Time out</label><input id="rgTout" type="time" value="16:30"></div></div><p class="tiny muted">Printed on the range indemnity form. Default 09:00 – 16:30.</p>' +
     '<label>Divisions shooters can choose</label><div class="small" style="columns:2">' + CLASSES.filter(function(c){ return groups.indexOf(c.g) >= 0; }).map(function(c){ return '<label style="font-weight:400;margin:4px 0"><input type="checkbox" style="width:auto" data-rgdiv="' + c.c + '"' + (c.g === groups[0] ? " checked" : "") + '> ' + c.c + '</label>'; }).join("") + '</div>' +
     '<label>Squads and slots (one per line, "name: slots")</label><textarea id="rgSq" rows="4">Squad 1: 10\nSquad 2: 10</textarea>' +
     '<label>Classes (optional, comma separated)</label><input id="rgCls" placeholder="e.g. A, B, C, D, U">' +
@@ -274,10 +277,13 @@ function regForm(){
     var dv = Array.prototype.filter.call(document.querySelectorAll("[data-rgdiv]"), function(c){ return c.checked; }).map(function(c){ return c.dataset.rgdiv + " – " + CLS[c.dataset.rgdiv].n; });
     var closesMs = new Date($("rgClose").value).getTime(), name = $("rgName").value.trim(), squads = {}, err = "", n = 0;
     $("rgSq").value.split(/\r?\n/).forEach(function(line){ line = line.trim(); if(!line) return; var m = line.match(/^(.*?)[:=\s]\s*(\d+)$/); if(!m){ err = err || 'Squad line "' + line + '" needs a slot number, e.g. "Squad 1: 10".'; return; } squads["S" + (++n)] = { n: m[1].trim().replace(/[:=]$/, "").slice(0, 40) || "Squad", max: Math.min(200, parseInt(m[2], 10)) }; });
-    if(!name) err = "Enter the match name."; else if(!dv.length) err = "Tick at least one division."; else if(isNaN(closesMs)) err = "Set the closing date and time."; else if(!n) err = err || "Add at least one squad."; else if(n > 40) err = "At most 40 squads.";
+    var tin = $("rgTin").value || "09:00", tout = $("rgTout").value || "16:30", tre = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+    if(!tre.test(tin) || !tre.test(tout)) err = "Set the indemnity times as hours and minutes (e.g. 09:00 and 16:30).";
+    else if(tin >= tout) err = "The indemnity time out must be later than the time in.";
+    else if(!name) err = "Enter the match name."; else if(!dv.length) err = "Tick at least one division."; else if(isNaN(closesMs)) err = "Set the closing date and time."; else if(!n) err = err || "Add at least one squad."; else if(n > 40) err = "At most 40 squads.";
     if(err) return uiAlert(err);
     var disc = {}; disc[q.firearm === "shotgun" ? "shotgun" : q.firearm === "rifle" ? "rifle" : "handgun"] = dv;
-    var body = { name: name, date: $("rgDate").value, venue: $("rgVenue").value.trim(), divisions: dv, disc: disc, classes: list($("rgCls").value), cats: list($("rgCats").value), squads: squads, closesMs: closesMs, note: $("rgNote").value.trim().slice(0, 1000), updatedAt: regNowISO(), v: 1, qual: q.id };
+    var body = { name: name, date: $("rgDate").value, venue: $("rgVenue").value.trim(), divisions: dv, disc: disc, classes: list($("rgCls").value), cats: list($("rgCats").value), squads: squads, closesMs: closesMs, note: $("rgNote").value.trim().slice(0, 1000), updatedAt: regNowISO(), v: 1, qual: q.id, timeIn: tin, timeOut: tout };
     var b = $("rgSave"); b.disabled = true; b.textContent = "Creating…";
     regCreate(body).then(function(code){ closeOverlay(); toast("Registration " + code + " created"); render(); }, function(e){ b.disabled = false; b.textContent = "Create"; uiAlert(e.message); });
   };
@@ -288,13 +294,24 @@ function regToShooters(reg, entries){
   return entries.filter(function(e){ return e.status === "active"; }).map(function(e){
     var d = regEntryDivs(e), f = d[disc] || d[Object.keys(d)[0]] || {};
     return { first: String(e.first || "").slice(0, 60), last: String(e.last || "").slice(0, 60), member: e.visitor ? "" : String(e.member || "").slice(0, 40), visitor: !!e.visitor,
-      div: f.d || regDivCode(e.division), pf: f.pf || "", cat: e.cat || "", cls: e.cls || "", squad: reg.squads[e.squad] ? reg.squads[e.squad].n : "", src: "reg" };
+      div: f.d || regDivCode(e.division), pf: f.pf || "", cat: e.cat || "", cls: e.cls || "", squad: reg.squads[e.squad] ? reg.squads[e.squad].n : "", src: "reg", rid: regRid(reg.code || REG.code, e.tok) };
   });
 }
-function sameShooter(a, b){ var k = function(x){ return (x.first + "|" + x.last).toLowerCase().replace(/\s+/g, "") + "|" + String(x.member || "").toLowerCase(); }; return k(a) === k(b); }
+/* stable id of a registration entry: a one-way hash of code + entry token. The edit token itself is never stored on this phone. */
+function regRid(code, tok){ var str = String(code) + ":" + String(tok), a = 2166136261, b = 5381, i, c; for(i = 0; i < str.length; i++){ c = str.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) ^ c) | 0; } return tok ? "r" + (a >>> 0).toString(36) + (b >>> 0).toString(36) : ""; }
+function nameKey(x){ return (x.first + "|" + x.last).toLowerCase().replace(/\s+/g, ""); }
+/* same person? Both have a registration id: that decides (a visitor with the same name and no member number is a different shooter).
+   Otherwise (older data, walk-ins): same name AND the same non-blank member number. */
+function sameShooter(a, b){ if(a.rid && b.rid) return a.rid === b.rid; var m = String(a.member || "").trim().toLowerCase(); return !!m && m === String(b.member || "").trim().toLowerCase() && nameKey(a) === nameKey(b); }
 function regImport(){
-  var list = regToShooters(REGRT.reg, REGRT.entries), added = 0, upd = 0;
-  list.forEach(function(n){ var o = S.shooters.filter(function(s){ return sameShooter(s, n); })[0]; if(o){ Object.assign(o, n); upd++; } else { n.id = uid(); S.shooters.push(n); added++; } });
+  var list = regToShooters(REGRT.reg, REGRT.entries), added = 0, upd = 0, claimed = [], free = function(s){ return claimed.indexOf(s) < 0; };
+  list.forEach(function(n){
+    var o = n.rid && S.shooters.filter(function(s){ return free(s) && s.rid === n.rid; })[0];
+    if(!o) o = S.shooters.filter(function(s){ return free(s) && !s.rid && sameShooter(s, n); })[0];
+    /* older import without ids and no member number (a visitor): adopt it once per entry – same-name visitors stay separate shooters */
+    if(!o && !String(n.member || "").trim()) o = S.shooters.filter(function(s){ return free(s) && !s.rid && s.src === "reg" && !String(s.member || "").trim() && nameKey(s) === nameKey(n); })[0];
+    if(o){ Object.assign(o, n); claimed.push(o); upd++; } else { n.id = uid(); S.shooters.push(n); claimed.push(n); added++; }
+  });
   save(); render(); uiAlert("Registrations imported: " + added + " new shooter(s), " + upd + " updated.");
 }
 
@@ -436,24 +453,28 @@ function resultsTab(){
 }
 function printSheet(){
   var q = Q(), checks = E.parChecks(q), rows = sortedShooters().map(function(s){ return { s: s, r: resultOf(s) }; });
-  var h = '<h1>' + esc(S.match.name || q.name) + '</h1><div class="sub">' + esc([q.name, S.match.date, S.match.venue].filter(Boolean).join(" · ")) + '<br>' +
+  var h = '<div class="bhd"><div class="bhl"><h1>' + esc(S.match.name || q.name) + '</h1><div class="bhs">' + esc(q.name) + '</div></div>' +
+    '<div class="bhg"><img class="bhlogo" src="icons/spectre-logo.svg" alt="Spectre Tactical Shooting"></div>' +
+    '<div class="bhr"><div class="bhbrand">SPECTRE TACTICAL SHOOTING</div><div>' + esc([S.match.venue, S.match.date].filter(Boolean).join("  |  ")) + '</div></div></div>' +
+    '<div class="sub">' + esc([q.name, S.match.date, S.match.venue].filter(Boolean).join(" · ")) + '<br>' +
     q.zones.map(function(z){ return esc(z.label) + " " + z.points; }).join(" / ") + ' · ' + E.totalRounds(q) + ' rounds · max ' + E.maxPoints(q) + ' · <b>PASS = ' + q.pass.minPoints + '+ points AND within par on every stage</b></div>' +
-    '<table><tr><th>#</th><th class="l">Name</th><th class="l">Division / category</th>' + checks.map(function(c){ return '<th>' + c.short + '<br><span style="font-weight:400">' + fp(c.par) + 's</span></th>'; }).join("") +
-    q.zones.map(function(z){ return '<th>' + esc(z.label.split(" ")[0]) + '</th>'; }).join("") + '<th>Pts</th><th>Result</th></tr>';
+    '<table><thead><tr><th>#</th><th class="l">Name</th><th class="l dv">Division / category</th>' + checks.map(function(c){ return '<th>' + c.short + '<br><span style="font-weight:400">' + fp(c.par) + 's</span></th>'; }).join("") +
+    q.zones.map(function(z){ return '<th>' + esc(z.label.split(" ")[0]) + '</th>'; }).join("") + '<th>Pts</th><th>Result</th></tr></thead>';
   rows.forEach(function(x, i){ var r = x.r, sc = S.scores[x.s.id] || {}, why = (sc.history && sc.history.length ? ["Corrected " + sc.history.map(function(e){ return fmtDT(e.at); }).join(", ")] : []).concat(r.reasons).concat(r.status === "INCOMPLETE" ? ["Not finished: " + r.missing.join(", ")] : []).concat(r.warnings.map(function(w){ return "⚠ " + w; }));
-    h += '<tr><td>' + (i + 1) + '</td><td class="l"><b>' + esc(shName(x.s)) + '</b></td><td class="l">' + esc([divLabel(x.s), x.s.cat, x.s.cls].filter(Boolean).join(" · ")) + '</td>' +
+    h += '<tbody class="sh"><tr><td>' + (i + 1) + '</td><td class="l nm"><b>' + esc(shName(x.s)) + '</b></td><td class="l">' + esc([divLabel(x.s), x.s.cat, x.s.cls].filter(Boolean).join(" · ")) + '</td>' +
       r.checks.map(function(c){ return '<td class="' + (c.flag === "over" ? "o" : "") + '">' + (c.flag === "over" ? "OVER" : c.flag === "within" ? "✓" : "–") + (c.time != null ? '<br><span style="font-size:7pt">' + c.time + '</span>' : "") + '</td>'; }).join("") +
       q.zones.map(function(z){ return '<td>' + (r.tallied ? r.zones[z.id] : "–") + '</td>'; }).join("") + '<td><b>' + (r.tallied ? r.points : "–") + '</b></td><td class="R">' + (r.status === "INCOMPLETE" ? "DNF" : r.status) + '</td></tr>' +
-      (why.length ? '<tr><td></td><td colspan="' + (4 + checks.length + q.zones.length) + '" class="why">' + why.map(esc).join(" · ") + '</td></tr>' : ""); });
-  h += '</table><div class="foot">✓ within par · OVER = over par (fails the course) · DNF = not finished. Printed ' + esc(new Date().toLocaleString("en-ZA")) + '. RO / MD signature: ______________________</div>';
+      (why.length ? '<tr><td></td><td colspan="' + (4 + checks.length + q.zones.length) + '" class="why">' + why.map(esc).join(" · ") + '</td></tr>' : "") + '</tbody>'; });
+  h += '</table><div class="foot">✓ within par · OVER = over par (fails the course) · DNF = not finished. Printed ' + esc(new Date().toLocaleString("en-ZA")) + '. <span class="sig">RO / MD signature: ______________________</span><span class="bfr">' + esc(S.match.name || q.short) + ' · Qualifier results</span></div>';
   $("printArea").innerHTML = h; window.print();
 }
 /* archive record = the same shape as the Spectre archive's records { id, idx: archive/{id}, data: archive/{id}/data/main JSON }.
    kind:"qualifier" on both: the archive lists it with the club shoots but never counts it in the season standings.
    No e-mail, ID, cell or member numbers; the correction history stays on this phone. createdBy is filled in by the publisher. */
+function qSuffix(m){ var h = 2166136261, i; m = String(m || ""); for(i = 0; i < m.length; i++) h = Math.imul(h ^ m.charCodeAt(i), 16777619); return ("0000" + (h >>> 0).toString(36).toUpperCase()).slice(-4); }
 function resultsJSON(){
   var q = Q(), checks = E.parChecks(q), at = new Date().toISOString(), date = /^\d{4}-\d{2}-\d{2}$/.test(S.match.date || "") ? S.match.date : at.slice(0, 10);
-  var id = ("Q" + date.replace(/-/g, "") + String(q.id).toUpperCase().replace(/[^A-Z0-9]/g, "")).slice(0, 20);
+  var id = ("Q" + date.replace(/-/g, "") + String(q.id).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7)) + qSuffix(S.mid); /* archive ids are [A-Z0-9]{12,20}; the 4-char suffix comes from this match, so two matches on one day never collide and re-exporting the same match gives the same id */
   var name = S.match.name || (q.short + " qualifier"), list = sortedShooters();
   var data = { v: 1, kind: "qualifier", publishedAt: at, match: { name: name, date: date, venue: S.match.venue || "" },
     qualifier: { id: q.id, version: q.version, name: q.name, short: q.short, rounds: E.totalRounds(q), maxPoints: E.maxPoints(q), minPoints: q.pass.minPoints,
@@ -462,7 +483,7 @@ function resultsJSON(){
       return { name: shName(s), division: s.div || "", pf: s.pf || "", category: s.cat || "", class: s.cls || "", squad: s.squad || "",
         status: r.status, points: r.tallied ? r.points : null, hits: r.tallied ? r.zones : null, par: r.checks.map(function(c){ return { key: c.key, flag: c.flag || null, time: c.time }; }), reasons: r.reasons }; }),
     sheets: [], stages: [] };
-  return E.stripPii({ app: "spectre-qualifier", kind: "qualifier-results", schema: 2, exportedAt: at, id: id,
+  return E.stripPii({ app: "spectre-qualifier", kind: "qualifier-results", schema: 2, exportedAt: at, id: id, qualId: q.id,
     idx: { v: 1, kind: "qualifier", matchName: name, date: date, venue: S.match.venue || "", publishedAt: at, hidden: false, createdBy: "", shooters: list.length, stages: checks.length },
     data: data });
 }
@@ -471,13 +492,90 @@ function bindResults(){
   var j = $("jsB"); if(j) j.onclick = function(){ download(slug(S.match.name || Q().short) + "-results.json", resultsJSON()); };
 }
 
+/* ------------------------------ Cloud backup (write-only safety net) ------------------------------
+   Only for a signed-in match director (email login listed in hosts/{uid}; never an anonymous login). The phone stays the only
+   source of truth and scores fully offline; this code never reads anything back from the cloud (restore = manual admin job for now).
+   Where: Firestore backups/{uid}/matches/{mid} (+ backups/{uid} = { v, at } so an admin can find the phone). One doc per match.
+   What: the same object as "Save backup file" (match, shooters, scores incl. edit history) as a JSON string in "data", scrubbed by
+   stripIdCell (reg-core: ID / cell keys) + E.stripPii (e-mail / ID / cell / token keys) + E.cloudClean ('@' and ID / cell-like
+   digit runs blanked); E.cloudPrivacyOk must pass, and firestore.rules repeat that check server-side.
+   When: 5 s after the last save (debounced, restarts on every tap), every 3 min while a match is open (uploads only if something
+   changed), straight away when the app is hidden (screen off / app switch) or the phone comes back online, and 3 s after launch.
+   Offline / no reply in 20 s: "waiting for signal", retried after 15 s, 30 s, 1, 2, 4 then every 5 min (Firestore also keeps the
+   queued write in memory and sends it when the connection returns). Nothing here can throw into the UI; only #cbStat shows it. */
+var CB_KEY = "spectreQualifier.cb", CB_MAX = 500000, CB_DEBOUNCE = window.SQ_CB_DEBOUNCE || 5000, CB_PERIOD = window.SQ_CB_PERIOD || 180000, CB_WAIT = 20000;
+var CB = { at: "", fp: "", mid: "", uid: "" }, CBRT = { state: "idle", err: "", timer: null, retryT: null, retry: 0, busy: false, again: false };
+try{ Object.assign(CB, JSON.parse(localStorage.getItem(CB_KEY) || "{}")); }catch(e){}
+function cbSave(){ try{ localStorage.setItem(CB_KEY, JSON.stringify({ at: CB.at, fp: CB.fp, mid: CB.mid, uid: CB.uid })); }catch(e){} }
+/* the real project only from the published https site; a local test page only against the emulator (SQ_FIREBASE_TEST) */
+function cbSite(){ if(window.SQ_FIREBASE_TEST) return true; return location.protocol === "https:" && !/^(localhost|127\.|0\.0\.0\.0|\[?::1)/.test(location.hostname); }
+function cbEnabled(){ return !!(window.sqFirebaseReady() && cbSite() && hostOn()); }
+function cbHasMatch(){ return S.shooters.length > 0 || Object.keys(S.scores).length > 0; }
+function cbHash(s){ var h = 2166136261; for(var i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + "." + s.length; }
+function backupObj(){ return { app: "spectre-qualifier", kind: "backup", v: 1, savedAt: new Date().toISOString(), mid: S.mid, match: S.match, shooters: S.shooters, scores: S.scores }; }
+function cbScrub(o){ return E.cloudClean(E.stripPii(typeof stripIdCell === "function" ? stripIdCell(o) : o)); }
+function cbBuild(src){
+  var b = cbScrub(clone(src || backupObj())), m = b.match || {};
+  return { fp: cbHash(JSON.stringify([b.mid, b.match, b.shooters, b.scores])), doc: { v: 1, at: String(b.savedAt || new Date().toISOString()), matchId: String(b.mid || ""),
+    matchName: String(m.name || "").slice(0, 120), date: String(m.date || "").slice(0, 20), qual: String(m.qualId || "").slice(0, 40),
+    shooters: (b.shooters || []).length, scores: Object.keys(b.scores || {}).length, data: JSON.stringify(b) } };
+}
+function cbTimeout(p, ms){ return Promise.race([p, new Promise(function(_, no){ setTimeout(function(){ no(new Error("waiting for signal")); }, ms); })]); }
+function cbSet(st, err){ CBRT.state = st; CBRT.err = err || ""; cbPaint(); }
+function cbPaint(){ try{ var e = $("cbStat"); if(e) e.innerHTML = cbStatText(); }catch(e){} }
+function cbRun(){
+  try{
+    if(!cbEnabled() || !cbHasMatch()) return cbPaint();
+    if(CBRT.busy){ CBRT.again = true; return; }
+    var b = cbBuild(), d = b.doc;
+    if(b.fp === CB.fp && CB.mid === d.matchId && CB.uid === HOST.uid && CB.at){ if(CBRT.state !== "saved") cbSet("saved"); return; }
+    if(d.data.length > CB_MAX) return cbSet("error", "too large for the cloud copy – keep a backup file");
+    if(!E.cloudPrivacyOk(d.data) || !E.cloudPrivacyOk(d.matchName)) return cbSet("error", "privacy check failed – not uploaded");
+    if(navigator.onLine === false){ cbSet("waiting"); return cbRetry(); }
+    CBRT.busy = true; cbSet("saving");
+    cbTimeout(fbT().then(function(t){
+      var u = t.auth.currentUser; if(!u || u.isAnonymous || u.uid !== HOST.uid) throw new Error("signin");
+      var w = t.F.writeBatch(t.db);
+      w.set(t.F.doc(t.db, "backups", u.uid), { v: 1, at: d.at });
+      w.set(t.F.doc(t.db, "backups", u.uid, "matches", d.matchId), d);
+      return w.commit().then(function(){ return u.uid; });
+    }), CB_WAIT).then(function(id){ CB.fp = b.fp; CB.mid = d.matchId; CB.at = d.at; CB.uid = id; cbSave(); CBRT.retry = 0; clearTimeout(CBRT.retryT); cbSet("saved"); },
+      function(e){ var m = String(e && e.message || e); if(m === "signin") return cbSet("signin");
+        cbSet(/signal|offline|unavailable|network|fetch|import|timeout/i.test(m) ? "waiting" : "error", m.slice(0, 120)); cbRetry(); })
+      .then(function(){ CBRT.busy = false; if(CBRT.again){ CBRT.again = false; cbAfterSave(); } });
+  }catch(e){ CBRT.busy = false; try{ cbSet("error", String(e && e.message || e).slice(0, 120)); }catch(x){} }
+}
+function cbRetry(){ clearTimeout(CBRT.retryT); var ms = Math.min(300000, (window.SQ_CB_RETRY || 15000) * Math.pow(2, Math.min(CBRT.retry++, 10))); CBRT.retryT = setTimeout(cbRun, ms); }
+function cbAfterSave(){ if(!cbEnabled()) return; clearTimeout(CBRT.timer); CBRT.timer = setTimeout(cbRun, CB_DEBOUNCE); }
+function cbHHMM(iso){ var d = new Date(iso); return isNaN(d) ? "" : ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+function cbStatText(){
+  var last = CB.at && CB.mid === S.mid && CB.uid === HOST.uid ? cbHHMM(CB.at) : "", st = CBRT.state, s;
+  if(!hostOn()) s = "off – sign in as a match director to switch it on";
+  else if(!cbSite()) s = "only on the published app";
+  else if(!cbHasMatch()) s = "nothing to back up yet";
+  else if(st === "saving") s = "saving…";
+  else if(st === "signin") s = "paused – sign in again as match director";
+  else if(st === "error") s = "not saved – " + esc(CBRT.err) + " (will retry)";
+  else if(st === "waiting") s = "waiting for signal";
+  else if(last) s = "saved " + last;
+  else s = "not saved yet";
+  if(last && (st === "waiting" || st === "error" || st === "signin")) s += " · last saved " + last;
+  return '<span class="muted">Cloud backup: ' + s + '</span>';
+}
+window.addEventListener("online", function(){ CBRT.retry = 0; cbRun(); });
+window.addEventListener("offline", function(){ if(cbEnabled() && cbHasMatch()) cbSet("waiting"); });
+document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "hidden"){ clearTimeout(CBRT.timer); cbRun(); } });
+setInterval(cbRun, CB_PERIOD);
+setTimeout(cbRun, window.SQ_CB_DEBOUNCE ? 300 : 3000);
+/* ------------------------------ end cloud backup ------------------------------ */
+
 /* ------------------------------ helpers ------------------------------ */
 function slug(s){ return String(s || "qualifier").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "qualifier"; }
 function download(name, obj){
   var text = JSON.stringify(obj, null, 1);
   if(E.looksPii(text)) return uiAlert("Not saved: the file seems to contain an e-mail, ID or cell number. Check the shooter list for one typed into a name, member or class field.");
   var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = name; document.body.appendChild(a); a.click();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); window.__lastDownload = { name: name, text: text }; toast("Saved " + name);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); if(window.SQ_TEST_HOOKS === true) window.__lastDownload = { name: name, text: text }; toast("Saved " + name);
 }
 function overlay(html){ var o = document.createElement("div"); o.className = "ov"; o.id = "ov"; o.innerHTML = "<div>" + html + "</div>"; document.body.appendChild(o); var c = $("ovCancel"); if(c) c.onclick = closeOverlay; window.scrollTo(0, 0); }
 function closeOverlay(){ var o = $("ov"); if(o) o.remove(); }
@@ -494,7 +592,7 @@ if("serviceWorker" in navigator && location.protocol !== "file:"){
   var reloaded = false; navigator.serviceWorker.addEventListener("controllerchange", function(){ if(reloaded || !$("upd").style.display || $("upd").style.display === "none") return; reloaded = true; location.reload(); });
 }
 function regLoadNow(){ if(!REG.code) return Promise.resolve(null); return fbT().then(function(t){ REGRT.uid = t.refreshUid ? t.refreshUid() : t.uid; return t.F.getDoc(t.F.doc(t.db, "regs", REG.code)).then(function(d){ REGRT.reg = d.exists() ? d.data() : null; REGRT.err = d.exists() ? "" : "No registration with that code."; if(typeof render === "function") render(); else regPaint(); return REGRT.reg; }); }); }
-window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
+if(window.SQ_TEST_HOOKS === true) window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, importRegs: regImport, cloud: { run: cbRun, build: cbBuild, get state(){ return { CB: CB, CBRT: CBRT }; } }, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
 if(window.sqFirebaseReady()) hostRefresh().then(function(){ if(S.tab === "match") render(); });
 render();
 })();

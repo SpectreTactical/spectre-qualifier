@@ -1,12 +1,17 @@
 rules_version = '2';
 // Spectre Qualifier – Firestore rules for the qualifier's OWN Firebase project (not spectre-scoring-5ddda).
 // Modelled on Spectre Scoring's rules (21 Nov 2026): the same registration model, nothing else.
-// Scores never leave the phone in this version, so there are no rooms / results / backups / archive collections:
-// everything not matched below is denied.
+// Scores are kept on the scoring phone. The only copy that leaves it is the write-only cloud backup (backups/..., below);
+// there are no rooms / results / archive collections. Everything not matched below is denied.
 //   admins/{uid}            allow-list of club admin uids (Gideon, Michael Nigrini), added by hand in the console only.
-//   regs/{code}             match registration (no personal data). Readable by code (get only), written only by the creator.
+//   hosts/{uid}             allow-list of match directors; may claim an unclaimed registration. No ID/cell access.
+//   regs/{code}             match registration (no personal data; optional timeIn/timeOut HH:MM for the indemnity form). Readable by code (get only), written only by the creator.
 //   regs/{code}/counts/{sq} public squad counters {n,last}; every change is paired with the entry change it describes.
 //   regs/{code}/entries/{t} one shooter entry; the 24-char random id is the private edit token. List: organiser only.
+//   backups/{uid}           { v, at } marker per director phone, so an admin can find its backups. Owner (signed-in, non-anonymous
+//                           match director) creates/updates; owner or admin reads; nobody deletes from a client.
+//   backups/{uid}/matches/{mid} write-only safety copy of one match (the phone never reads it back). Same access as above;
+//                           size-limited; NO ID / cell / phone / e-mail data (keys and look-alike values rejected).
 //   regs/{code}/private/{t} OPTIONAL SA ID + cell (opt-in) for the indemnity form only. Holder may create/update/delete
 //                           while open; ONLY admins may list/read all or purge. Never on entries, never exported.
 service cloud.firestore {
@@ -14,18 +19,47 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function codeOk(code) { return code.matches('^[A-Z0-9]{6,8}$'); }
     function isAdmin() { return signedIn() && exists(/databases/$(db)/documents/admins/$(request.auth.uid)); }
+    // hosts/{uid}: approved match directors (persistent email/password login), added in the console only.
+    // A director may claim an unclaimed registration as organiser. Claiming does not grant ID/cell access.
+    function isHost() { return signedIn() && exists(/databases/$(db)/documents/hosts/$(request.auth.uid)); }
+
+    // a real (email/password) login, never an anonymous one
+    function notAnon() { return signedIn() && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous'; }
+    function isDirector() { return notAnon() && isHost(); }
 
     match /admins/{uid} {
       allow get: if signedIn() && uid == request.auth.uid;   // "am I an admin?"
       allow list, create, update, delete: if false;
     }
+    match /hosts/{uid} {
+      allow get: if signedIn() && uid == request.auth.uid;   // "am I a match director?"
+      allow list, create, update, delete: if false;
+    }
 
     match /regs/{code} {
       function reg() { return get(/databases/$(db)/documents/regs/$(code)).data; }
-      function isOrg() { return signedIn() && reg().createdBy == request.auth.uid; }
+      function claimedBy(d) { return d.get('hostUid', ''); }
+      function effectiveHost(d) { return claimedBy(d) == '' ? d.createdBy : claimedBy(d); }
+      function hostFieldsOk(d) {
+        return (!('hostUid' in d) || (d.hostUid is string && d.hostUid.size() <= 128))
+          && (!('hostName' in d) || (d.hostName is string && d.hostName.size() <= 80 && !d.hostName.matches('.*@.*')))
+          && (!('hostAt' in d) || (d.hostAt is string && d.hostAt.size() < 40));
+      }
+      function hostClaimOk() {
+        let old = resource.data.get('hostUid', '');
+        let neu = request.resource.data.get('hostUid', '');
+        return old == neu
+          || (old == '' && neu == request.auth.uid && isHost())
+          || (old == request.auth.uid && neu == '');
+      }
+      function isWriterOk() {
+        return effectiveHost(request.resource.data) == request.auth.uid
+          || (resource.data.get('hostUid', '') == request.auth.uid && request.resource.data.get('hostUid', '') == '');
+      }
+      function isOrg() { return signedIn() && effectiveHost(reg()) == request.auth.uid; }
       function regOpen() { return !reg().closed && request.time.toMillis() < reg().closesMs; }
       function validReg(d) {
-        return d.keys().hasOnly(['code','name','date','venue','divisions','disc','classes','cats','squads','closesMs','closed','createdBy','createdAt','updatedAt','note','v','qual'])
+        return d.keys().hasOnly(['code','name','date','venue','divisions','disc','classes','cats','squads','closesMs','closed','createdBy','createdAt','updatedAt','note','v','qual','hostUid','hostName','hostAt','timeIn','timeOut'])
           && d.code == code && d.name is string && d.name.size() > 0 && d.name.size() <= 120
           && d.date is string && d.date.size() <= 20 && d.venue is string && d.venue.size() <= 120
           && d.divisions is list && d.divisions.size() > 0 && d.divisions.size() <= 40
@@ -33,13 +67,17 @@ service cloud.firestore {
           && d.classes is list && d.classes.size() <= 20 && d.cats is list && d.cats.size() <= 20
           && d.squads is map && d.squads.size() > 0 && d.squads.size() <= 40
           && d.closesMs is int && d.closed is bool && d.note is string && d.note.size() <= 1000
-          && (!('qual' in d) || (d.qual is string && d.qual.matches('^[a-z0-9-]{2,40}$')));
+          && (!('qual' in d) || (d.qual is string && d.qual.matches('^[a-z0-9-]{2,40}$')))
+          && (!('timeIn' in d) || (d.timeIn is string && d.timeIn.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
+          && (!('timeOut' in d) || (d.timeOut is string && d.timeOut.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
+          && hostFieldsOk(d);
       }
       allow get: if signedIn() && codeOk(code);
       allow list, delete: if false;
-      allow create: if signedIn() && codeOk(code) && request.resource.data.createdBy == request.auth.uid && validReg(request.resource.data);
-      allow update: if signedIn() && resource.data.createdBy == request.auth.uid
-        && request.resource.data.createdBy == resource.data.createdBy && validReg(request.resource.data);
+      allow create: if signedIn() && codeOk(code) && request.resource.data.createdBy == request.auth.uid && validReg(request.resource.data)
+        && (claimedBy(request.resource.data) == '' || (isHost() && claimedBy(request.resource.data) == request.auth.uid));
+      allow update: if signedIn() && request.resource.data.createdBy == resource.data.createdBy && validReg(request.resource.data)
+        && hostClaimOk() && isWriterOk();
 
       match /counts/{sq} {
         function entryAt(e) { return /databases/$(db)/documents/regs/$(code)/entries/$(e); }
@@ -118,6 +156,38 @@ service cloud.firestore {
           && validPriv(request.resource.data);
         // owner may withdraw while open; admin may purge after the event (registration may already be closed)
         allow delete: if isAdmin() || (isHolder() && regOpen() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // ---- write-only cloud backup of the scoring phone (qualifier app). Keep cbNoPii in step with engine.js cloudPrivacyOk.
+    function cbNoPii(s) {
+      return !s.matches('(?i).*"(e-?mail|emails?|cell(phone|no|num(ber)?)?|mobile(no|num(ber)?)?|phone(no|num(ber)?)?|tel(ephone)?|id_?no|id_?num(ber)?|sa_?id|rsa_?id|identity(no|num(ber)?)?|passport(no)?|msisdn|whatsapp)":.*')
+          && !s.matches('(?s).*@.*')
+          && !s.matches('(?s).*(\\+27|[^0-9.]0)[6-8][0-9][ -]?[0-9]{3}[ -]?[0-9]{4}([^0-9].*|$)')
+          && !s.matches('(?s).*[^0-9.][0-9]{13}.*');
+    }
+    function cbDocOk(d, mid) {
+      return d.keys().hasOnly(['v','at','matchId','matchName','date','qual','shooters','scores','data'])
+          && d.keys().hasAll(['v','at','matchId','data'])
+          && d.v is int && d.at is string && d.at.size() < 40 && d.matchId == mid
+          && d.get('matchName', '') is string && d.get('matchName', '').size() <= 120 && cbNoPii(d.get('matchName', ''))
+          && d.get('date', '') is string && d.get('date', '').size() <= 20
+          && d.get('qual', '') is string && d.get('qual', '').size() <= 40
+          && d.get('shooters', 0) is int && d.get('scores', 0) is int
+          && d.data is string && d.data.size() <= 500000 && cbNoPii(d.data);
+    }
+    match /backups/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isDirector() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['v','at']) && request.resource.data.v is int
+        && request.resource.data.at is string && request.resource.data.at.size() < 40;
+      allow delete: if false;
+      match /matches/{mid} {
+        allow get, list: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow create, update: if isDirector() && request.auth.uid == uid && mid.matches('^[A-Za-z0-9_-]{4,64}$')
+          && cbDocOk(request.resource.data, mid);
+        allow delete: if false;
       }
     }
   }

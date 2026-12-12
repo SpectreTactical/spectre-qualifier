@@ -155,8 +155,20 @@
   /* last check before a file leaves the phone: anything that looks like an e-mail, SA ID (13 digits) or SA cell number */
   function looksPii(text){ return /@[^\s"]+\.[a-z]{2,}/i.test(text) || /(^|[^0-9.])[0-9]{13}([^0-9]|$)/.test(text) || /(\+27|(^|[^0-9.])0)[6-8][0-9][ -]?[0-9]{3}[ -]?[0-9]{4}([^0-9]|$)/.test(text); }
 
+  /* cloud backup only: blank what a key filter cannot catch – '@' (e-mail) and SA cell / 13-digit ID-like runs inside any string.
+     cloudPrivacyOk = the same test firestore.rules make on backups/{uid}/matches/{mid}.data (keep the two in step). */
+  var CB_BAN_KEY = /^(e-?mail|emails?|cell(phone|no|num(ber)?)?|mobile(no|num(ber)?)?|phone(no|num(ber)?)?|tel(ephone)?|id_?no|id_?num(ber)?|sa_?id|rsa_?id|identity(no|num(ber)?)?|passport(no)?|msisdn|whatsapp)$/i;
+  function cloudCleanStr(s){ return String(s).replace(/@/g, " at ").replace(/(\+27|(^|[^0-9.])0)[6-8][0-9][ -]?[0-9]{3}[ -]?[0-9]{4}(?![0-9])/g, "$2[removed]").replace(/(^|[^0-9.])[0-9]{13,}/g, "$1[removed]"); }
+  function cloudClean(o){
+    if(Array.isArray(o)) return o.map(cloudClean);
+    if(o && typeof o === "object"){ var r = {}; Object.keys(o).forEach(function(k){ if(!CB_BAN_KEY.test(k)) r[k] = cloudClean(o[k]); }); return r; }
+    return typeof o === "string" ? cloudCleanStr(o) : o;
+  }
+  var CB_RX_KEY = /"(e-?mail|emails?|cell(phone|no|num(ber)?)?|mobile(no|num(ber)?)?|phone(no|num(ber)?)?|tel(ephone)?|id_?no|id_?num(ber)?|sa_?id|rsa_?id|identity(no|num(ber)?)?|passport(no)?|msisdn|whatsapp)":/i;
+  function cloudPrivacyOk(s){ s = String(s); return !CB_RX_KEY.test(s) && s.indexOf("@") < 0 && !/(\+27|[^0-9.]0)[6-8][0-9][ -]?[0-9]{3}[ -]?[0-9]{4}([^0-9]|$)/.test(s) && !/[^0-9.][0-9]{13}/.test(s); }
+
   var api = { SCHEMA: SCHEMA, register: register, get: get, list: list, validate: validate, evaluate: evaluate, parChecks: parChecks, diffRecords: diffRecords,
-    totalRounds: totalRounds, maxPoints: maxPoints, stageRounds: stageRounds, stripPii: stripPii, looksPii: looksPii };
+    totalRounds: totalRounds, maxPoints: maxPoints, stageRounds: stageRounds, stripPii: stripPii, looksPii: looksPii, cloudClean: cloudClean, cloudPrivacyOk: cloudPrivacyOk };
   root.SQEngine = api;
   if(typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

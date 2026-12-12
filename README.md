@@ -1,70 +1,67 @@
-# Spectre Qualifier – scaffold (22 Nov 2026, build + test only, NOT published)
+# Spectre Qualifier
 
-A separate, offline-first PWA for firearm qualifiers. A qualifier is a **config file**; the engine scores any config.
-First config: Federal Air Marshal TPC. FBI pistol / FBI shotgun are **TODO stubs** (no course data, cannot score).
+A separate, offline-first PWA for firearm qualifiers (live at https://spectretactical.github.io/spectre-qualifier/, Firebase project `spectre-qualifier`,
+separate from the club's Spectre Scoring project and logins). A qualifier is a **config file**; the engine scores any config.
+First config: Federal Air Marshal TPC (verified course, 19 Dec 2026 build). FBI pistol / FBI shotgun are **TODO stubs** (no course data, cannot score).
+
+## Release status (12 Dec 2026)
+- **Live on the site today:** scoring, corrections, online shooter registration, indemnity forms, match directors (hosts), and the login fix (the app waits for the saved login before any anonymous sign-in).
+- **Staged, NOT live until Gideon approves a release:** landscape + Spectre-branded A4 results sheet, write-only cloud backup, and the code-review fixes (this folder).
+- **The Firestore rules are published separately** in the Firebase console / CLI (the copy in this repo is not deployed by GitHub Pages). Publish `firestore.rules` before or with the site files, otherwise directors see "not saved – Missing or insufficient permissions" on the cloud backup and registration cannot store indemnity times.
 
 ## Files
 | File | What |
 |---|---|
-| `index.html` + `app.js` | the app: Match · Shooters · Score · Results (localStorage `spectreQualifier.v1`) |
-| `engine.js` | pure scoring engine (browser + Node): `validate`, `parChecks`, `evaluate`, `stripPii`, `looksPii` |
+| `index.html` + `app.js` | the app: Match · Shooters · Score · Results (localStorage `spectreQualifier.v1`), director sign-in, registration set-up, cloud backup |
+| `engine.js` | pure scoring engine (browser + Node): validate, parChecks, evaluate, stripPii, looksPii, cloudClean, cloudPrivacyOk |
 | `qualifiers/fam-tpc.js` | FAM TPC config (verified) |
-| `qualifiers/fbi-pistol.todo.js`, `fbi-shotgun.todo.js` | placeholders, `status:"todo"`, shown disabled |
-| `register.html` | shooter registration page (same process as Spectre Scoring) + organiser indemnity view (`&org=1`) |
-| `reg-core.js` | registration, opt-in ID/cell (admin-only) and indemnity helpers + in-app dialogs, copied from Spectre Scoring |
-| `firebase-config.js` | the ONE swappable Firebase config – project `spectre-qualifier` (refuses the main `spectre-scoring-5ddda` project) |
-| `firestore.rules`, `firebase.json` | rules for the qualifier's own project (admins + regs only; everything else denied) |
-| `sw.src.js` → `build.sh` → `sw.js` | service worker (cache name = file hash) |
-| `indemnity-pdf.js`, `indemnity-form.pdf`, `qrcode.js`, `icons/`, `manifest.webmanifest` | copied from Spectre Scoring |
-| `t/` | `test-engine.js` (Node), `test-rules.js` (emulator), `smoke.js` (headless Chrome + emulators, fake data), `run-all.sh` |
-| `shots/` | screenshots, A4 results PDF, sample JSON export (fake data) |
-
-## Config schema (v1)
-```
-{ schema: 1, id, version, status: "verified"|"todo", name, short, source, firearm: "handgun"|"shotgun"|"rifle",
-  distance?, target?, totalRounds?, maxPoints?,            // optional; validated against the strings if given
-  zones: [ { id, label, points, miss? } ],
-  pass:  { minPoints, requireAllWithinPar: true },
-  stages: [ { id, n, title, start?, parMode: "stage"|"string", par?,      // "stage": one flag vs stage.par (strings combined)
-              strings: [ { id, rounds, desc, par? } ] } ] }               // "string": one flag per string vs string.par
-```
-Max points = total rounds × best zone. Time equal to par = within par.
+| `qualifiers/fbi-*.todo.js` | placeholders, `status:"todo"`, shown disabled |
+| `register.html` | shooter registration page + match director indemnity view (`&org=1`); network-first, never cached |
+| `reg-core.js` | registration, opt-in ID/cell (admin-only), indemnity PDF, in-app dialogs |
+| `firebase-config.js` | the ONE swappable Firebase config; refuses the main `spectre-scoring-5ddda` project |
+| `firestore.rules`, `firebase.json` | rules for the qualifier's own project (see below) |
+| `sw.src.js` → `build.sh` → `sw.js` | service worker; run `./build.sh` after any change: the cache name is a hash of the cached files. The Firebase SDK cache is kept across updates. |
+| `indemnity-pdf.js`, `indemnity-form.pdf`, `qrcode.js`, `icons/`, `fonts/`, `manifest.webmanifest` | libraries, club form, icons, Barlow fonts for the print sheet |
 
 ## Scoring
-Per par check the RO taps **Within par** / **Over par** (optional time; a time that disagrees with the flag is a warning only).
-After the last stage: one tally of the whole course (inner / outer / miss, "Rest are misses" button).
-PASS = within par on every check AND points ≥ minPoints. FAIL shows why ("Over par on Stage 4 …", "Points short by 5 (130 of 135 needed)").
-Hits ≠ total rounds → warning, still scored. Missing flag/tally → INCOMPLETE (printed as DNF). Any over-par → FAIL immediately.
+Per par check the RO taps **Within par** / **Over par** (optional time; a time that disagrees with the flag is a warning only). After the last stage: one tally (inner / outer / miss).
+PASS = within par on every check AND points ≥ minPoints. Hits ≠ total rounds → warning, still scored. Missing flag/tally → INCOMPLETE (DNF). Any over-par → FAIL.
+Saved results lock; "Correct this result…" records every change in an edit history (kept in backups, never in the archive export). Time exactly on par = within par. No stage diagrams.
 
-## Corrections (22 Nov 2026)
-"Save result" locks a shooter's sheet (read-only). "Correct this result…" → in-app confirm → edit a working copy of any stage
-flag / time and the tally → "Save correction" shows the list of changes (and FAIL → PASS if the result changes) → re-scored.
-Each correction adds `history: [{ at, changes: [{ what, from, to }], result }]` to that shooter's score; shown on the sheet,
-"corrected <time>" on the Results tab and the A4 sheet. History is kept in phone backups, NOT in the archive JSON.
-Cancel / leaving the sheet discards an unsaved correction.
+## Registration and match directors
+- A **match director** signs in with a club email (Match tab → Match director card). Their uid must be listed in `hosts/{uid}` (added by hand in the Firebase console; admins in `admins/{uid}`). Create the login in the app first, then add the uid.
+- Match tab → Shooter registration → **Create a registration…**: match name, date, venue, closing time, **indemnity form time in / out** (default 09:00 / 16:30), divisions, squads, classes, categories, note. Shooters get one link / QR (`register.html?m=CODE`).
+- A registration is held by one phone (the "main phone"): the match director who created or took it. Another listed match director can take it only when it is unclaimed; there is no mid-shoot handover. Claiming gives no ID/cell access.
+- **Import as shooters** copies only scoring fields (never e-mail, ID, cell or the edit token). Each shooter keeps a one-way registration id (`rid`), so a re-import updates the same shooter even after a rename, and two visitors with the same name and no member number stay separate. Older data without ids matches on name + member number.
+- Indemnity forms print the registration's time in / out; ID and cell numbers are filled in only for a signed-in club admin, from the opt-in private records.
 
-## Confirmed defaults
-Time exactly on par = within par. One scoring phone, no sync (backup files only). Member numbers are not in the archive export.
-No stage diagrams anywhere (paper diagrams are used); configs carry no layout/diagram data.
+## Cloud backup (write-only safety net)
+Only for a phone signed in as a match director (never an anonymous login). The phone stays the source of truth and scores fully offline; the app never reads the cloud copy back.
+- Where: `backups/{uid}/matches/{mid}` (one doc per match; `mid` is new for each "New match") + marker `backups/{uid}` = { v, at }.
+- Doc: { v, at, matchId, matchName, date, qual, shooters (count), scores (count), data }. `data` is the same JSON as "Save backup file" (match, shooters, scores incl. edit history), scrubbed by `stripIdCell` (reg-core), `stripPii` and `cloudClean` (engine: ID / cell / e-mail keys dropped, look-alike values blanked) and checked by `cloudPrivacyOk`; the rules repeat the check and cap `data` at 500 000 characters.
+- When: 5 s after the last save (debounced), every 3 min while a match is open (only if changed), at once when the app is hidden or the phone is back online, 3 s after launch. Offline or no reply in 20 s → "waiting for signal", retried after 15 s, 30 s, 1, 2, 4 min, then every 5 min. Status line: Match tab → This phone.
+- Rules: the owner director creates/updates own docs; owner or admin reads; admins list; nobody deletes from a client.
+- Restore is not built: an admin copies the doc's `data` field from the console into a .json file and uses "Load backup file…".
+
+## Results and the Spectre archive (manual step)
+1. Results tab → **Print A4 results** (landscape, Spectre branded) or **Export results (JSON)**.
+2. The export is an archive record `{ id, idx, data, qualId }` with `kind:"qualifier"`. The id is `Q` + date + qualifier id + a 4-character suffix from the match (fits the archive's `[A-Z0-9]{12,20}` rule), so two matches on one day never collide and re-exporting a match gives the same id. Fields are only ever added; the qualifier id is in `qualId` and `data.qualifier.id`.
+3. After Gideon approves, a publisher writes `archive/{id}` and `archive/{id}/data/main` in the MAIN project. The archive page must already know `kind:"qualifier"` (listed with club shoots, never in the season standings).
 
 ## Data protection
-The scoring phone keeps names, SWPC member no., division/PF/category/class/squad and scores. Import from registration copies only
-those fields (never e-mail, ID, cell, or the edit token). Exports run `stripPii` + a `looksPii` scan and refuse to save if one slips in.
-The archive JSON also leaves out member numbers. ID/cell live only in `regs/{code}/private/{token}` (opt-in, admins list/read/purge).
+The phone keeps names, SWPC member numbers, division/PF/category/class/squad and scores. ID/cell live only in `regs/{code}/private/{token}` (opt-in; the holder may remove them while registration is open, admins may list/read/purge). If removing one fails, the shooter is told and the record stays. Exports and cloud backups never contain e-mail, ID or cell numbers (a scrub plus a final check; the rules refuse them as well).
 
-## Getting results into the Spectre archive (manual step)
-1. Results tab → **Export results (JSON)** → `<match>-results.json` (archive record `{ id, idx, data }`, `kind:"qualifier"`).
-2. Send the file to the bot / a publisher. After Gideon approves, the publisher writes `archive/{id}` (idx, createdBy = publisher uid)
-   and `archive/{id}/data/main` = `{ v:1, data: JSON.stringify(data) }` in the MAIN project, the same way the results-only records were added.
-3. Needs the archive.html with qualifier support (/workspace/spectre-archive-qualifier) live first, otherwise the old page would count
-   the qualifier as a club shoot in the standings. Listed with the club shoots, never counted in the season standings.
+## Firestore rules (summary)
+admins/hosts: read own doc only, written in the console. regs: any signed-in user can read by code; the creator or the claiming match director writes; optional timeIn/timeOut as HH:MM. entries/counts: shooter self-registration with squad-limit checks. private: holder only (admins list/purge). backups: see above. Everything else is denied.
 
 ## Tests
-`t/run-all.sh` (Java in /workspace/jdk, firebase-tools in /workspace/fbtools; uses the demo emulator project only).
-
-
-## Match directors (shared registration organiser) – not released until Gideon approves
-
-A console-only `hosts/{uid}` list lets an approved match director take a registration they did not create (for example Gideon prepared it at home). Claiming does not grant ID/cell access. There is no live-room host in this app; scoring stays on the phone. Use a backup file if the scores need to move.
-
-At release, after each person signs up in this app (Match director card), add `hosts/{uid}` in the **spectre-qualifier** Firebase console. Same four people as the club app, separate project. Rules in this folder are not published until Gideon approves a release.
+The tests are **not in this repository**. They live next to the build on the build box (`release-qual-fixes/t/`, run with `t/run-all.sh`; a copy is also in the upload folder under `tests/` if you want to add it). They need Java and firebase-tools, and run only against the local Firebase emulators with a demo project and made-up data; nothing real is touched.
+| Suite | What |
+|---|---|
+| `test-engine.js` | scoring engine, corrections, cloud scrub, service-worker cache cleanup, cleanup checks (Node) |
+| `test-rules.js`, `test-rules-hosts.js`, `test-rules-backup.js`, `test-fixes-rules.js` | rules on the emulator: registration, hosts, backups, indemnity times, removal errors |
+| `test-hosts-ui.js` | headless Chrome: director sign-in, taking/holding a registration, login survives reload |
+| `smoke.js` | headless Chrome: register → import → score → corrections → print → export → offline reload |
+| `test-cloudbackup-ui.js` | headless Chrome: backup trigger, offline queue and flush, hidden app, anonymous phone never backs up |
+| `test-fixes-ui.js` | headless Chrome: stable-id import, archive id, indemnity times, test hooks off by default |
+Test hooks (`window.SQAPP`, `__lastDownload`, `__lastIndem`, `SSREG`) exist only when `window.SQ_TEST_HOOKS === true`, which only the tests set.

@@ -9,11 +9,10 @@ SQEngine.register({
   status: "verified",
   name: "Federal Air Marshal Tactical Pistol Course",
   short: "FAM TPC",
-  source: "Chris Christian, Shooting Illustrated (2019); Spectre club shoot build of 21 Nov 2026.",
+  source: "Chris Christian, Shooting Illustrated (2019); Spectre club shoot build of 19 Dec 2026 (verified course).",
   firearm: "handgun",
   distance: "7 yd (6.4 m)",
   target: "FBI QIT-97 bottle (Stage 5: two targets, Stage 6: three targets)",
-  shotCold: true,
   totalRounds: 30,
   maxPoints: 150,
   zones: [

@@ -21,7 +21,8 @@ First config: Federal Air Marshal TPC (verified course, 19 Dec 2026 build). FBI 
 | `firebase-config.js` | the ONE swappable Firebase config; refuses the main `spectre-scoring-5ddda` project |
 | `firestore.rules`, `firebase.json` | rules for the qualifier's own project (see below) |
 | `sw.src.js` → `build.sh` → `sw.js` | service worker; run `./build.sh` after any change: the cache name is a hash of the cached files. The Firebase SDK cache is kept across updates. |
-| `indemnity-pdf.js`, `indemnity-form.pdf`, `qrcode.js`, `icons/`, `fonts/`, `manifest.webmanifest` | libraries, club form, icons, Barlow fonts for the print sheet |
+| `indemnity-pdf.js`, `indemnity-form.pdf`, `qrcode.js`, `icons/`, `fonts/`, `manifest.webmanifest` | libraries, club form, icons, Barlow fonts for the results PDF |
+| `results-pdf.js`, `vpdf-logo.js`, `vendor/jspdf.umd.min.js` | A4 landscape results PDF (real text, embedded Barlow, vector logo; no `window.print()`) |
 
 ## Scoring
 Per par check the RO taps **Within par** / **Over par** (optional time; a time that disagrees with the flag is a warning only). After the last stage: one tally (inner / outer / miss).
@@ -44,7 +45,7 @@ Only for a phone signed in as a match director (never an anonymous login). The p
 - Restore is not built: an admin copies the doc's `data` field from the console into a .json file and uses "Load backup file…".
 
 ## Results and the Spectre archive (manual step)
-1. Results tab → **Print A4 results** (landscape, Spectre branded) or **Export results (JSON)**.
+1. Results tab → **Download A4 PDF** (landscape, Spectre branded, works offline and in installed Home Screen apps) or **Export results (JSON)**.
 2. The export is an archive record `{ id, idx, data, qualId }` with `kind:"qualifier"`. The id is `Q` + date + qualifier id + a 4-character suffix from the match (fits the archive's `[A-Z0-9]{12,20}` rule), so two matches on one day never collide and re-exporting a match gives the same id. Fields are only ever added; the qualifier id is in `qualId` and `data.qualifier.id`.
 3. After Gideon approves, a publisher writes `archive/{id}` and `archive/{id}/data/main` in the MAIN project. The archive page must already know `kind:"qualifier"` (listed with club shoots, never in the season standings).
 
@@ -55,7 +56,7 @@ The phone keeps names, SWPC member numbers, division/PF/category/class/squad and
 admins/hosts: read own doc only, written in the console. regs: any signed-in user can read by code; the creator or the claiming match director writes; optional timeIn/timeOut as HH:MM. entries/counts: shooter self-registration with squad-limit checks. private: holder only (admins list/purge). backups: see above. Everything else is denied.
 
 ## Tests
-The tests are **not in this repository**. They live next to the build on the build box (`release-qual-fixes/t/`, run with `t/run-all.sh`; a copy is also in the upload folder under `tests/` if you want to add it). They need Java and firebase-tools, and run only against the local Firebase emulators with a demo project and made-up data; nothing real is touched.
+PDF generation is covered by `tests/test-results-pdf.js` (`node tests/test-results-pdf.js`; needs `pdftotext`). The older UI / rules suites are **not in this repository**. They live next to the build on the build box (`release-qual-fixes/t/`, run with `t/run-all.sh`; a copy is also in the upload folder under `tests/` if you want to add it). They need Java and firebase-tools, and run only against the local Firebase emulators with a demo project and made-up data; nothing real is touched.
 | Suite | What |
 |---|---|
 | `test-engine.js` | scoring engine, corrections, cloud scrub, service-worker cache cleanup, cleanup checks (Node) |

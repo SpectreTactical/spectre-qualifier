@@ -1,6 +1,6 @@
 /* app.js – Spectre Qualifier UI (offline-first; data in localStorage "spectreQualifier.v1").
    Flow: Match (pick qualifier, match details, optional online registration) → Shooters (import registrations / walk-ins)
-   → Score (per stage: within / over par; at the end: one target tally) → Results (A4 print, PII-free JSON for the archive).
+   → Score (per stage: within / over par; at the end: one target tally) → Results (A4 PDF download, PII-free JSON for the archive).
    What is stored on this phone: names, SWPC member numbers, division / PF / category / class / squad, scores.
    Never stored or exported here: e-mail, SA ID numbers, cell numbers, registration edit tokens. */
 (function(){
@@ -445,28 +445,36 @@ function resultsTab(){
   var q = Q(), checks = E.parChecks(q), list = sortedShooters(), rows = list.map(function(s){ return { s: s, r: resultOf(s) }; });
   var n = { PASS: 0, FAIL: 0, INCOMPLETE: 0 }; rows.forEach(function(x){ n[x.r.status]++; });
   var h = '<div class="card"><h1>Results</h1><div class="small">' + n.PASS + ' pass · ' + n.FAIL + ' fail · ' + n.INCOMPLETE + ' not finished</div>' +
-    '<div class="grid2" style="margin-top:10px"><button type="button" class="primary" id="prB"' + (rows.length ? "" : " disabled") + '>Print A4 results</button><button type="button" id="jsB"' + (rows.length ? "" : " disabled") + '>Export results (JSON)</button></div>' +
-    '<p class="tiny muted">The JSON is for the Spectre archive: names, division, category, par flags, hit tally and result. No e-mail, ID or cell numbers.</p></div>';
+    '<div class="grid2" style="margin-top:10px"><button type="button" class="primary" id="prB"' + (rows.length ? "" : " disabled") + '>Download A4 PDF</button><button type="button" id="jsB"' + (rows.length ? "" : " disabled") + '>Export results (JSON)</button></div>' +
+    '<p class="tiny muted">The PDF is an A4 landscape results sheet (works offline, including installed Home Screen apps). The JSON is for the Spectre archive: names, division, category, par flags, hit tally and result. No e-mail, ID or cell numbers.</p></div>';
   h += '<div class="card" style="overflow-x:auto"><table class="res"><tr><th class="l">Shooter</th>' + checks.map(function(c){ return '<th>' + c.short + '</th>'; }).join("") + '<th>Pts</th><th></th></tr>' +
     rows.map(function(x){ var r = x.r; return '<tr><td class="l"><b>' + esc(shName(x.s)) + '</b><br><span class="tiny muted">' + esc([x.s.div, x.s.cat].filter(Boolean).join(" · ")) + '</span>' + (S.scores[x.s.id] && S.scores[x.s.id].corrected ? '<br><span class="tiny" style="color:#8a5a00">corrected ' + esc(fmtDT(S.scores[x.s.id].corrected)) + '</span>' : "") + '</td>' + r.checks.map(function(c){ return '<td style="color:' + (c.flag === "over" ? "#b3261e;font-weight:700" : "#1f7a35") + '">' + (c.flag === "over" ? "OVER" : c.flag === "within" ? "✓" : "–") + '</td>'; }).join("") + '<td><b>' + (r.tallied ? r.points : "–") + '</b></td><td><span class="chip ' + r.status + '">' + (r.status === "INCOMPLETE" ? "…" : r.status) + '</span></td></tr>'; }).join("") + '</table></div>';
   return h;
 }
-function printSheet(){
-  var q = Q(), checks = E.parChecks(q), rows = sortedShooters().map(function(s){ return { s: s, r: resultOf(s) }; });
-  var h = '<div class="bhd"><div class="bhl"><h1>' + esc(S.match.name || q.name) + '</h1><div class="bhs">' + esc(q.name) + '</div></div>' +
-    '<div class="bhg"><img class="bhlogo" src="icons/spectre-logo.svg" alt="Spectre Tactical Shooting"></div>' +
-    '<div class="bhr"><div class="bhbrand">SPECTRE TACTICAL SHOOTING</div><div>' + esc([S.match.venue, S.match.date].filter(Boolean).join("  |  ")) + '</div></div></div>' +
-    '<div class="sub">' + esc([q.name, S.match.date, S.match.venue].filter(Boolean).join(" · ")) + '<br>' +
-    q.zones.map(function(z){ return esc(z.label) + " " + z.points; }).join(" / ") + ' · ' + E.totalRounds(q) + ' rounds · max ' + E.maxPoints(q) + ' · <b>PASS = ' + q.pass.minPoints + '+ points AND within par on every stage</b></div>' +
-    '<table><thead><tr><th>#</th><th class="l">Name</th><th class="l dv">Division / category</th>' + checks.map(function(c){ return '<th>' + c.short + '<br><span style="font-weight:400">' + fp(c.par) + 's</span></th>'; }).join("") +
-    q.zones.map(function(z){ return '<th>' + esc(z.label.split(" ")[0]) + '</th>'; }).join("") + '<th>Pts</th><th>Result</th></tr></thead>';
-  rows.forEach(function(x, i){ var r = x.r, sc = S.scores[x.s.id] || {}, why = (sc.history && sc.history.length ? ["Corrected " + sc.history.map(function(e){ return fmtDT(e.at); }).join(", ")] : []).concat(r.reasons).concat(r.status === "INCOMPLETE" ? ["Not finished: " + r.missing.join(", ")] : []).concat(r.warnings.map(function(w){ return "⚠ " + w; }));
-    h += '<tbody class="sh"><tr><td>' + (i + 1) + '</td><td class="l nm"><b>' + esc(shName(x.s)) + '</b></td><td class="l">' + esc([divLabel(x.s), x.s.cat, x.s.cls].filter(Boolean).join(" · ")) + '</td>' +
-      r.checks.map(function(c){ return '<td class="' + (c.flag === "over" ? "o" : "") + '">' + (c.flag === "over" ? "OVER" : c.flag === "within" ? "✓" : "–") + (c.time != null ? '<br><span style="font-size:7pt">' + c.time + '</span>' : "") + '</td>'; }).join("") +
-      q.zones.map(function(z){ return '<td>' + (r.tallied ? r.zones[z.id] : "–") + '</td>'; }).join("") + '<td><b>' + (r.tallied ? r.points : "–") + '</b></td><td class="R">' + (r.status === "INCOMPLETE" ? "DNF" : r.status) + '</td></tr>' +
-      (why.length ? '<tr><td></td><td colspan="' + (4 + checks.length + q.zones.length) + '" class="why">' + why.map(esc).join(" · ") + '</td></tr>' : "") + '</tbody>'; });
-  h += '</table><div class="foot">✓ within par · OVER = over par (fails the course) · DNF = not finished. Printed ' + esc(new Date().toLocaleString("en-ZA")) + '. <span class="sig">RO / MD signature: ______________________</span><span class="bfr">' + esc(S.match.name || q.short) + ' · Qualifier results</span></div>';
-  $("printArea").innerHTML = h; window.print();
+function resultsPdfPayload(){
+  var q = Q(), checks = E.parChecks(q);
+  var rows = sortedShooters().map(function(s, i){
+    var r = resultOf(s), sc = S.scores[s.id] || {};
+    var notes = (sc.history && sc.history.length ? ["Corrected " + sc.history.map(function(e){ return fmtDT(e.at); }).join(", ")] : [])
+      .concat(r.reasons)
+      .concat(r.status === "INCOMPLETE" ? ["Not finished: " + r.missing.join(", ")] : [])
+      .concat(r.warnings.map(function(w){ return "Warning: " + w; }));
+    return { n: i + 1, name: shName(s), divCat: [divLabel(s), s.cat, s.cls].filter(Boolean).join(" · "),
+      checks: r.checks.map(function(c){ return { flag: c.flag, time: c.time, par: c.par }; }),
+      zones: r.zones, tallied: r.tallied, points: r.points, result: r.status, notes: notes };
+  });
+  return { match: { name: S.match.name, date: S.match.date, venue: S.match.venue },
+    qual: { name: q.name, short: q.short, zones: q.zones, pass: q.pass, stages: q.stages, firearm: q.firearm },
+    checks: checks, rounds: E.totalRounds(q), maxPoints: E.maxPoints(q), rows: rows, printedAt: new Date().toISOString() };
+}
+function downloadResultsPdf(){
+  var btn = $("prB"), old = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; btn.textContent = "Making PDF…"; }
+  var payload = resultsPdfPayload();
+  if(!window.SQResultsPdf){ if(btn){ btn.disabled = false; btn.textContent = old; } return uiAlert("Could not load the PDF maker."); }
+  return SQResultsPdf.makeAndSave(payload, toast).then(function(info){
+    if(window.SQ_TEST_HOOKS === true) window.__lastPdf = { name: info.name, pages: info.pages, size: info.blob && info.blob.size };
+  }).catch(function(e){ uiAlert((e && e.message) || String(e)); }).then(function(){ if(btn){ btn.disabled = !sortedShooters().length; btn.textContent = old || "Download A4 PDF"; } });
 }
 /* archive record = the same shape as the Spectre archive's records { id, idx: archive/{id}, data: archive/{id}/data/main JSON }.
    kind:"qualifier" on both: the archive lists it with the club shoots but never counts it in the season standings.
@@ -488,7 +496,7 @@ function resultsJSON(){
     data: data });
 }
 function bindResults(){
-  var p = $("prB"); if(p) p.onclick = printSheet;
+  var p = $("prB"); if(p) p.onclick = downloadResultsPdf;
   var j = $("jsB"); if(j) j.onclick = function(){ download(slug(S.match.name || Q().short) + "-results.json", resultsJSON()); };
 }
 
@@ -592,7 +600,7 @@ if("serviceWorker" in navigator && location.protocol !== "file:"){
   var reloaded = false; navigator.serviceWorker.addEventListener("controllerchange", function(){ if(reloaded || !$("upd").style.display || $("upd").style.display === "none") return; reloaded = true; location.reload(); });
 }
 function regLoadNow(){ if(!REG.code) return Promise.resolve(null); return fbT().then(function(t){ REGRT.uid = t.refreshUid ? t.refreshUid() : t.uid; return t.F.getDoc(t.F.doc(t.db, "regs", REG.code)).then(function(d){ REGRT.reg = d.exists() ? d.data() : null; REGRT.err = d.exists() ? "" : "No registration with that code."; if(typeof render === "function") render(); else regPaint(); return REGRT.reg; }); }); }
-if(window.SQ_TEST_HOOKS === true) window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, importRegs: regImport, cloud: { run: cbRun, build: cbBuild, get state(){ return { CB: CB, CBRT: CBRT }; } }, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
+if(window.SQ_TEST_HOOKS === true) window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, resultsPdfPayload: resultsPdfPayload, downloadResultsPdf: downloadResultsPdf, importRegs: regImport, cloud: { run: cbRun, build: cbBuild, get state(){ return { CB: CB, CBRT: CBRT }; } }, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
 if(window.sqFirebaseReady()) hostRefresh().then(function(){ if(S.tab === "match") render(); });
 render();
 })();

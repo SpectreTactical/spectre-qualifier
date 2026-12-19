@@ -38,6 +38,38 @@ function sortedShooters(){ return S.shooters.slice().sort(function(a, b){ return
 function resultOf(s){ return E.evaluate(Q(), S.scores[s.id] || {}); }
 function fp(n){ return typeof n === "number" ? n.toFixed(1) : n; }
 function divLabel(s){ return [s.div, s.pf && Q().firearm !== "shotgun" ? s.pf : ""].filter(Boolean).join(" "); }
+var THEMEKEY = "spectreQualifier.theme";
+var TIME_ATTR = 'type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false"';
+function currentTheme(){ return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light"; }
+function applyTheme(t){
+  t = t === "dark" ? "dark" : "light";
+  if(t === "dark") document.documentElement.setAttribute("data-theme", "dark");
+  else document.documentElement.removeAttribute("data-theme");
+  try{ localStorage.setItem(THEMEKEY, t); }catch(e){}
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.setAttribute("content", t === "dark" ? "#0c121b" : "#14284b");
+  var b = $("themeB");
+  if(b){ b.textContent = t === "dark" ? "Light" : "Dark"; b.setAttribute("aria-label", t === "dark" ? "Switch to light mode" : "Switch to dark mode"); }
+}
+function multiStringStage(st){ return !!(st && st.parMode === "stage" && st.strings && st.strings.length > 1); }
+function timeText(n){ return typeof n === "number" && isFinite(n) ? String(n) : ""; }
+function totalReadout(pr, par){
+  var t = E.recTime(pr);
+  if(t == null) return 'Total <span class="muted">—</span> <span class="tiny muted">vs par ' + fp(par) + ' s</span>';
+  var over = t > par;
+  return 'Total <b>' + t.toFixed(2) + ' s</b> <span class="tiny ' + (over ? "overt" : "muted") + '">vs par ' + fp(par) + ' s</span>';
+}
+function timeFieldsHTML(st, pr, par, D){
+  if(multiStringStage(st)){
+    var n = st.strings.length, strs = Array.isArray(pr.strings) ? pr.strings : null, h = '<div class="strtimes">', i, v;
+    for(i = 0; i < n; i++){
+      v = strs && strs[i] != null ? timeText(strs[i]) : "";
+      h += '<label class="strt"><span>Str ' + (i + 1) + '</span><input ' + TIME_ATTR + ' placeholder="s" value="' + esc(v) + '" data-str="' + i + '" aria-label="Str ' + (i + 1) + ' time (optional)"' + D + '></label>';
+    }
+    return h + '<div class="strtot" data-total="1">' + totalReadout(pr, par) + '</div></div>';
+  }
+  return '<input ' + TIME_ATTR + ' placeholder="time s" value="' + (pr.time != null ? esc(pr.time) : "") + '" data-time="1" aria-label="Time (optional)"' + D + '>';
+}
 
 function render(){
   var q = Q(); $("hdrQ").textContent = q.short + (S.match.name ? " · " + S.match.name : "");
@@ -201,10 +233,10 @@ function regInner(){
   var act = REGRT.entries.filter(function(e){ return e.status === "active"; }), open = regIsOpen(r), cap = 0, link = regLink(REG.code);
   var sq = regSquadIds(r).map(function(id){ var n = act.filter(function(e){ return e.squad === id; }).length; cap += r.squads[id].max; return '<li>' + esc(r.squads[id].n) + ': <b>' + n + '/' + r.squads[id].max + '</b></li>'; }).join("");
   return '<div><b>' + esc(r.name) + '</b> · ' + esc(r.date) + ' · code <b>' + esc(REG.code) + '</b></div>' +
-    '<div class="small" style="margin:6px 0">' + (open ? '<b style="color:#1f7a35">Open</b> until ' + esc(regFmt(r.closesMs)) : '<b style="color:#b3261e">Closed</b>') + ' · ' + act.length + '/' + cap + ' entered · ' + act.filter(function(e){ return e.paid; }).length + ' paid' + (REGRT.err ? '<br><span class="muted">' + esc(REGRT.err) + '</span>' : "") + '</div>' +
+    '<div class="small" style="margin:6px 0">' + (open ? '<b class="st-open">Open</b> until ' + esc(regFmt(r.closesMs)) : '<b class="st-closed">Closed</b>') + ' · ' + act.length + '/' + cap + ' entered · ' + act.filter(function(e){ return e.paid; }).length + ' paid' + (REGRT.err ? '<br><span class="muted">' + esc(REGRT.err) + '</span>' : "") + '</div>' +
     '<div class="qr" id="regQR"></div><input id="regLinkI" readonly value="' + esc(link) + '" style="font-size:13px"><div class="grid2" style="margin-top:6px"><button type="button" id="regCopyB">Copy link</button><button type="button" id="regCloseB">' + (r.closed ? "Reopen" : "Close now") + '</button></div>' +
     '<ul class="plain small" style="margin-top:6px">' + sq + '</ul>' +
-    '<div class="grid2" style="margin-top:8px"><button type="button" class="primary" id="regImpB"' + (act.length ? "" : " disabled") + '>Import as shooters</button><a href="' + esc(link) + '&amp;org=1" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;border:1px solid #b9c2d3;border-radius:8px;text-align:center;font-size:14px;color:#14284b;text-decoration:none">Indemnity forms (PDF)</a></div>' +
+    '<div class="grid2" style="margin-top:8px"><button type="button" class="primary" id="regImpB"' + (act.length ? "" : " disabled") + '>Import as shooters</button><a class="indLink" href="' + esc(link) + '&amp;org=1" target="_blank" rel="noopener">Indemnity forms (PDF)</a></div>' +
     '<details style="margin-top:10px"><summary>Entries (' + REGRT.entries.length + ')</summary><ul class="plain small">' + REGRT.entries.slice().sort(function(a, b){ return (a.last + a.first).localeCompare(b.last + b.first); }).map(function(e){
       var gone = e.status !== "active"; return '<li class="row" style="' + (gone ? "opacity:.55" : "") + '"><span class="grow"><b>' + esc(e.first + " " + e.last) + '</b>' + (gone ? " · " + esc(e.status) : "") + '<br>' + esc([r.squads[e.squad] ? r.squads[e.squad].n : "", regDivsText(e), e.cat, e.visitor ? "Visitor" : e.member ? "SWPC " + e.member : ""].filter(Boolean).join(" · ")) + '</span>' +
         (gone ? (e.status === "removed" ? '<button type="button" data-regrestore="' + esc(e.tok) + '">Restore</button>' : "") : '<label style="margin:0;font-weight:400"><input type="checkbox" style="width:auto" data-regpaid="' + esc(e.tok) + '"' + (e.paid ? " checked" : "") + '> Paid</label><button type="button" class="danger" data-regdel="' + esc(e.tok) + '">Remove</button>') + '</li>'; }).join("") + '</ul></details>' +
@@ -371,9 +403,11 @@ function scoreTab(){
   h2 += '<div class="card"><h2>Par time – every stage</h2><p class="tiny muted">The flag decides. A time is optional (a time that disagrees with the flag shows a warning). Exactly on par counts as within par.</p>';
   E.parChecks(q).forEach(function(c){
     var st = q.stages.filter(function(x){ return x.id === c.stage; })[0], pr = (rec.par || {})[c.key] || {};
-    h2 += '<div class="stage" data-key="' + c.key + '"><div class="hd"><b>' + esc(c.label) + '</b><span class="tiny muted">' + c.rounds + ' rds</span><span class="par">par ' + fp(c.par) + ' s</span></div>' +
+    var multi = multiStringStage(st);
+    h2 += '<div class="stage" data-key="' + c.key + '" data-par="' + c.par + '"><div class="hd"><b>' + esc(c.label) + '</b><span class="tiny muted">' + c.rounds + ' rds</span><span class="par">par ' + fp(c.par) + ' s</span></div>' +
       '<details><summary>Procedure</summary><div class="small">' + (st.start ? '<div><i>' + md(st.start) + '</i></div>' : "") + '<ol style="margin:4px 0 0 18px;padding:0">' + st.strings.map(function(x){ return '<li>' + md(x.desc || "") + ' (' + x.rounds + ' rd' + (x.rounds > 1 ? "s" : "") + ')</li>'; }).join("") + '</ol></div></details>' +
-      '<div class="seg"><button type="button" class="within' + (pr.flag === "within" ? " on" : "") + '" data-flag="within"' + D + '>Within par</button><button type="button" class="over' + (pr.flag === "over" ? " on" : "") + '" data-flag="over"' + D + '>Over par</button><input type="number" inputmode="decimal" step="0.01" min="0" placeholder="time s" value="' + (pr.time != null ? esc(pr.time) : "") + '" data-time="1" aria-label="Time (optional)"' + D + '></div></div>';
+      '<div class="seg' + (multi ? " multi" : "") + '"><button type="button" class="within' + (pr.flag === "within" ? " on" : "") + '" data-flag="within"' + D + '>Within par</button><button type="button" class="over' + (pr.flag === "over" ? " on" : "") + '" data-flag="over"' + D + '>Over par</button>' +
+      (multi ? "" : timeFieldsHTML(st, pr, c.par, D)) + '</div>' + (multi ? timeFieldsHTML(st, pr, c.par, D) : "") + '</div>';
   });
   h2 += '</div><div class="card"><h2>Target tally – whole course</h2><p class="tiny muted">Count all ' + r.rounds + ' rounds once, after the last stage.</p>';
   q.zones.forEach(function(z){ var n = rec.hits && rec.hits[z.id] != null ? rec.hits[z.id] : ""; h2 += '<div class="zone"><span><b>' + esc(z.label) + '</b><br><span class="tiny muted">' + z.points + ' pts each</span></span><button type="button" data-dz="' + z.id + '" data-d="-1"' + D + '>−</button><input type="number" inputmode="numeric" min="0" step="1" data-zone="' + z.id + '" value="' + esc(n) + '"' + D + '><button type="button" data-dz="' + z.id + '" data-d="1"' + D + '>+</button></div>'; });
@@ -408,13 +442,69 @@ function bindScore(){
   if(corr) rec = UI.work.rec; else rec = S.scores[s.id] = S.scores[s.id] || { par: {}, hits: null };
   /* a correction edits a working copy; nothing changes in the saved result until "Save correction" */
   var stamp = function(){ if(!corr){ rec.updatedAt = new Date().toISOString(); save(); } refresh(); };
-  function refresh(){ var r = E.evaluate(q, rec); Array.prototype.forEach.call(document.querySelectorAll(".banner"), function(b){ b.outerHTML = banner(r); }); var tl = $("tallyLine"); if(tl) tl.innerHTML = tallyLine(r); }
+  function refresh(){
+    var r = E.evaluate(q, rec);
+    Array.prototype.forEach.call(document.querySelectorAll(".banner"), function(b){ b.outerHTML = banner(r); });
+    var tl = $("tallyLine"); if(tl) tl.innerHTML = tallyLine(r);
+    Array.prototype.forEach.call(document.querySelectorAll(".stage"), function(box){
+      var tot = box.querySelector("[data-total]"); if(!tot) return;
+      tot.innerHTML = totalReadout((rec.par || {})[box.dataset.key] || {}, +box.dataset.par);
+    });
+  }
+  function paintTime(inp, parsed, blur){
+    if(!blur) return;
+    if(!parsed.ok || parsed.empty || parsed.value == null){ inp.value = ""; return; }
+    inp.value = timeText(parsed.value);
+  }
+  function applySingleTime(k, inp, blur){
+    rec.par = rec.par || {}; var p = rec.par[k] = rec.par[k] || {}, parsed = E.parseTime(inp.value);
+    if(parsed.empty || (blur && parsed.value == null)){ delete p.time; delete p.strings; }
+    else if(parsed.ok && parsed.value != null){ p.time = parsed.value; delete p.strings; }
+    else if(!parsed.ok && blur){ delete p.time; delete p.strings; }
+    paintTime(inp, parsed, blur);
+    stamp();
+  }
+  function applyStringTimes(box, k, blur){
+    rec.par = rec.par || {}; var p = rec.par[k] = rec.par[k] || {};
+    var inputs = box.querySelectorAll("[data-str]"), strings = [], anyTyped = false, i, inp, parsed;
+    for(i = 0; i < inputs.length; i++){
+      inp = inputs[i]; parsed = E.parseTime(inp.value);
+      if(!parsed.empty) anyTyped = true;
+      if(parsed.ok && parsed.value != null) strings[i] = parsed.value;
+      else if(!parsed.ok && !blur && Array.isArray(p.strings) && typeof p.strings[i] === "number") strings[i] = p.strings[i];
+      else strings[i] = null;
+      if(blur){
+        if(!parsed.ok || parsed.empty || parsed.value == null) inp.value = "";
+        else inp.value = timeText(parsed.value);
+      }
+    }
+    if(!anyTyped){
+      if(Array.isArray(p.strings)){ delete p.strings; delete p.time; }
+      stamp(); return;
+    }
+    p.strings = strings;
+    var sum = E.sumStringTimes(strings);
+    if(sum != null) p.time = sum; else delete p.time;
+    stamp();
+  }
   $("scBack").onclick = function(){ if(UI.work) toast("Correction not saved"); UI.work = null; UI.cur = null; render(); };
   Array.prototype.forEach.call(document.querySelectorAll(".stage"), function(box){
     var k = box.dataset.key;
     Array.prototype.forEach.call(box.querySelectorAll("[data-flag]"), function(b){ b.onclick = function(){ rec.par = rec.par || {}; var p = rec.par[k] = rec.par[k] || {}; p.flag = p.flag === b.dataset.flag ? "" : b.dataset.flag; if(!p.flag) delete p.flag;
       box.querySelectorAll("[data-flag]").forEach(function(x){ x.classList.toggle("on", x.dataset.flag === p.flag); }); stamp(); }; });
-    var ti = box.querySelector("[data-time]"); ti.onchange = function(){ rec.par = rec.par || {}; var p = rec.par[k] = rec.par[k] || {}, v = parseFloat(String(ti.value).replace(",", ".")); if(isFinite(v)) p.time = Math.round(v * 100) / 100; else delete p.time; stamp(); };
+    var ti = box.querySelector("[data-time]");
+    if(ti){
+      ti.oninput = function(){ applySingleTime(k, ti, false); };
+      ti.onchange = function(){ applySingleTime(k, ti, false); };
+      ti.onblur = function(){ applySingleTime(k, ti, true); };
+    }
+    if(box.querySelector("[data-str]")){
+      Array.prototype.forEach.call(box.querySelectorAll("[data-str]"), function(inp){
+        inp.oninput = function(){ applyStringTimes(box, k, false); };
+        inp.onchange = function(){ applyStringTimes(box, k, false); };
+        inp.onblur = function(){ applyStringTimes(box, k, true); };
+      });
+    }
   });
   function setZ(id, v){ rec.hits = rec.hits || {}; q.zones.forEach(function(z){ if(rec.hits[z.id] == null) rec.hits[z.id] = 0; }); rec.hits[id] = Math.max(0, v); var inp = document.querySelector('[data-zone="' + id + '"]'); if(inp) inp.value = rec.hits[id]; q.zones.forEach(function(z){ var e = document.querySelector('[data-zone="' + z.id + '"]'); if(e && e.value === "") e.value = rec.hits[z.id]; }); stamp(); }
   Array.prototype.forEach.call(document.querySelectorAll("[data-zone]"), function(inp){ inp.onchange = function(){ var v = parseInt(inp.value, 10); setZ(inp.dataset.zone, isFinite(v) ? v : 0); }; });
@@ -448,17 +538,14 @@ function resultsTab(){
     '<div class="grid2" style="margin-top:10px"><button type="button" class="primary" id="prB"' + (rows.length ? "" : " disabled") + '>Download A4 PDF</button><button type="button" id="jsB"' + (rows.length ? "" : " disabled") + '>Export results (JSON)</button></div>' +
     '<p class="tiny muted">The PDF is an A4 landscape results sheet (works offline, including installed Home Screen apps). The JSON is for the Spectre archive: names, division, category, par flags, hit tally and result. No e-mail, ID or cell numbers.</p></div>';
   h += '<div class="card" style="overflow-x:auto"><table class="res"><tr><th class="l">Shooter</th>' + checks.map(function(c){ return '<th>' + c.short + '</th>'; }).join("") + '<th>Pts</th><th></th></tr>' +
-    rows.map(function(x){ var r = x.r; return '<tr><td class="l"><b>' + esc(shName(x.s)) + '</b><br><span class="tiny muted">' + esc([x.s.div, x.s.cat].filter(Boolean).join(" · ")) + '</span>' + (S.scores[x.s.id] && S.scores[x.s.id].corrected ? '<br><span class="tiny" style="color:#8a5a00">corrected ' + esc(fmtDT(S.scores[x.s.id].corrected)) + '</span>' : "") + '</td>' + r.checks.map(function(c){ return '<td style="color:' + (c.flag === "over" ? "#b3261e;font-weight:700" : "#1f7a35") + '">' + (c.flag === "over" ? "OVER" : c.flag === "within" ? "✓" : "–") + '</td>'; }).join("") + '<td><b>' + (r.tallied ? r.points : "–") + '</b></td><td><span class="chip ' + r.status + '">' + (r.status === "INCOMPLETE" ? "…" : r.status) + '</span></td></tr>'; }).join("") + '</table></div>';
+    rows.map(function(x){ var r = x.r; return '<tr><td class="l"><b>' + esc(shName(x.s)) + '</b><br><span class="tiny muted">' + esc([x.s.div, x.s.cat].filter(Boolean).join(" · ")) + '</span>' + (S.scores[x.s.id] && S.scores[x.s.id].corrected ? '<br><span class="tiny corr">corrected ' + esc(fmtDT(S.scores[x.s.id].corrected)) + '</span>' : "") + '</td>' + r.checks.map(function(c){ return '<td class="' + (c.flag === "over" ? "ck-over" : c.flag === "within" ? "ck-within" : "ck-none") + '">' + (c.flag === "over" ? "OVER" : c.flag === "within" ? "✓" : "–") + '</td>'; }).join("") + '<td><b>' + (r.tallied ? r.points : "–") + '</b></td><td><span class="chip ' + r.status + '">' + (r.status === "INCOMPLETE" ? "…" : r.status) + '</span></td></tr>'; }).join("") + '</table></div>';
   return h;
 }
 function resultsPdfPayload(){
   var q = Q(), checks = E.parChecks(q);
   var rows = sortedShooters().map(function(s, i){
     var r = resultOf(s), sc = S.scores[s.id] || {};
-    var notes = (sc.history && sc.history.length ? ["Corrected " + sc.history.map(function(e){ return fmtDT(e.at); }).join(", ")] : [])
-      .concat(r.reasons)
-      .concat(r.status === "INCOMPLETE" ? ["Not finished: " + r.missing.join(", ")] : [])
-      .concat(r.warnings.map(function(w){ return "Warning: " + w; }));
+    var notes = window.SQResultsPdf && SQResultsPdf.pdfNotes ? SQResultsPdf.pdfNotes(sc, r, checks, fmtDT) : [];
     return { n: i + 1, name: shName(s), divCat: [divLabel(s), s.cat, s.cls].filter(Boolean).join(" · "),
       checks: r.checks.map(function(c){ return { flag: c.flag, time: c.time, par: c.par }; }),
       zones: r.zones, tallied: r.tallied, points: r.points, result: r.status, notes: notes };
@@ -489,7 +576,7 @@ function resultsJSON(){
       zones: q.zones.map(function(z){ return { id: z.id, label: z.label, points: z.points }; }), checks: checks.map(function(c){ return { key: c.key, label: c.label, par: c.par }; }) },
     results: list.map(function(s){ var r = resultOf(s);
       return { name: shName(s), division: s.div || "", pf: s.pf || "", category: s.cat || "", class: s.cls || "", squad: s.squad || "",
-        status: r.status, points: r.tallied ? r.points : null, hits: r.tallied ? r.zones : null, par: r.checks.map(function(c){ return { key: c.key, flag: c.flag || null, time: c.time }; }), reasons: r.reasons }; }),
+        status: r.status, points: r.tallied ? r.points : null, hits: r.tallied ? r.zones : null, par: r.checks.map(function(c){ var o = { key: c.key, flag: c.flag || null, time: c.time }; if(c.strings) o.strings = c.strings; return o; }), reasons: r.reasons }; }),
     sheets: [], stages: [] };
   return E.stripPii({ app: "spectre-qualifier", kind: "qualifier-results", schema: 2, exportedAt: at, id: id, qualId: q.id,
     idx: { v: 1, kind: "qualifier", matchName: name, date: date, venue: S.match.venue || "", publishedAt: at, hidden: false, createdBy: "", shooters: list.length, stages: checks.length },
@@ -601,6 +688,8 @@ if("serviceWorker" in navigator && location.protocol !== "file:"){
 }
 function regLoadNow(){ if(!REG.code) return Promise.resolve(null); return fbT().then(function(t){ REGRT.uid = t.refreshUid ? t.refreshUid() : t.uid; return t.F.getDoc(t.F.doc(t.db, "regs", REG.code)).then(function(d){ REGRT.reg = d.exists() ? d.data() : null; REGRT.err = d.exists() ? "" : "No registration with that code."; if(typeof render === "function") render(); else regPaint(); return REGRT.reg; }); }); }
 if(window.SQ_TEST_HOOKS === true) window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, resultsPdfPayload: resultsPdfPayload, downloadResultsPdf: downloadResultsPdf, importRegs: regImport, cloud: { run: cbRun, build: cbBuild, get state(){ return { CB: CB, CBRT: CBRT }; } }, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
+if($("themeB")) $("themeB").onclick = function(){ applyTheme(currentTheme() === "dark" ? "light" : "dark"); };
+applyTheme(currentTheme());
 if(window.sqFirebaseReady()) hostRefresh().then(function(){ if(S.tab === "match") render(); });
 render();
 })();

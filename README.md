@@ -12,7 +12,7 @@ First config: Federal Air Marshal TPC (verified course, 19 Dec 2026 build). FBI 
 ## Files
 | File | What |
 |---|---|
-| `index.html` + `app.js` | the app: Match · Shooters · Score · Results (localStorage `spectreQualifier.v1`), director sign-in, registration set-up, cloud backup |
+| `index.html` + `app.js` | the app: Match · Shooters · Score · Results (localStorage `spectreQualifier.v1`), director sign-in, registration set-up, cloud backup, optional dark mode (`spectreQualifier.theme`) |
 | `engine.js` | pure scoring engine (browser + Node): validate, parChecks, evaluate, stripPii, looksPii, cloudClean, cloudPrivacyOk |
 | `qualifiers/fam-tpc.js` | FAM TPC config (verified) |
 | `qualifiers/fbi-*.todo.js` | placeholders, `status:"todo"`, shown disabled |
@@ -22,10 +22,10 @@ First config: Federal Air Marshal TPC (verified course, 19 Dec 2026 build). FBI 
 | `firestore.rules`, `firebase.json` | rules for the qualifier's own project (see below) |
 | `sw.src.js` → `build.sh` → `sw.js` | service worker; run `./build.sh` after any change: the cache name is a hash of the cached files. The Firebase SDK cache is kept across updates. |
 | `indemnity-pdf.js`, `indemnity-form.pdf`, `qrcode.js`, `icons/`, `fonts/`, `manifest.webmanifest` | libraries, club form, icons, Barlow fonts for the results PDF |
-| `results-pdf.js`, `vpdf-logo.js`, `vendor/jspdf.umd.min.js` | A4 landscape results PDF (real text, embedded Barlow, vector logo; no `window.print()`) |
+| `results-pdf.js`, `vpdf-logo.js`, `vendor/jspdf.umd.min.js` | A4 landscape results PDF (real text, embedded Barlow, vector logo, archive QR; no `window.print()`). Sub-rows stay compact: no stage titles, `Points short: 110 / 135`, `Missing: S1, S2, tally`. |
 
 ## Scoring
-Per par check the RO taps **Within par** / **Over par** (optional time; a time that disagrees with the flag is a warning only). After the last stage: one tally (inner / outer / miss).
+Per par check the RO taps **Within par** / **Over par** (optional time; a time that disagrees with the flag is a warning only). Time fields are decimal text inputs (`.` or `,`). On a combined-par stage with more than one string, the RO can enter each string time (`Str 1`, `Str 2`, …); the app stores those in `par[key].strings` and writes the rounded sum to `par[key].time`. Older scores that only have `time` still load. After the last stage: one tally (inner / outer / miss).
 PASS = within par on every check AND points ≥ minPoints. Hits ≠ total rounds → warning, still scored. Missing flag/tally → INCOMPLETE (DNF). Any over-par → FAIL.
 Saved results lock; "Correct this result…" records every change in an edit history (kept in backups, never in the archive export). Time exactly on par = within par. No stage diagrams.
 
@@ -56,7 +56,7 @@ The phone keeps names, SWPC member numbers, division/PF/category/class/squad and
 admins/hosts: read own doc only, written in the console. regs: any signed-in user can read by code; the creator or the claiming match director writes; optional timeIn/timeOut as HH:MM. entries/counts: shooter self-registration with squad-limit checks. private: holder only (admins list/purge). backups: see above. Everything else is denied.
 
 ## Tests
-PDF generation is covered by `tests/test-results-pdf.js` (`node tests/test-results-pdf.js`; needs `pdftotext`). The older UI / rules suites are **not in this repository**. They live next to the build on the build box (`release-qual-fixes/t/`, run with `t/run-all.sh`; a copy is also in the upload folder under `tests/` if you want to add it). They need Java and firebase-tools, and run only against the local Firebase emulators with a demo project and made-up data; nothing real is touched.
+PDF generation is covered by `tests/test-results-pdf.js` (`node tests/test-results-pdf.js`; needs `pdftotext`). Decimal time parsing, per-string auto-sum, and the mobile Score tab are covered by `tests/test-score-times.js` (`node tests/test-score-times.js`; needs Chrome). The older UI / rules suites are **not in this repository**. They live next to the build on the build box (`release-qual-fixes/t/`, run with `t/run-all.sh`; a copy is also in the upload folder under `tests/` if you want to add it). They need Java and firebase-tools, and run only against the local Firebase emulators with a demo project and made-up data; nothing real is touched.
 | Suite | What |
 |---|---|
 | `test-engine.js` | scoring engine, corrections, cloud scrub, service-worker cache cleanup, cleanup checks (Node) |

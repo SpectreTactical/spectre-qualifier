@@ -16,6 +16,50 @@
   function num(v){ return typeof v === "number" && isFinite(v); }
   function r1(v){ return Math.round(v * 100) / 100; }
 
+  /* Typed times from the Score tab. Accepts "." or "," as the decimal separator.
+     Returns { ok, empty, partial, value }:
+       empty   – blank
+       partial – still being typed ("3.", "3,", ".", ",") ; value is the prefix number or null
+       ok      – usable (empty, partial, or a finite number >= 0, rounded to 2 decimals)
+       !ok     – negative or non-numeric garbage */
+  function parseTime(raw){
+    var s = String(raw == null ? "" : raw).replace(/\s+/g, "");
+    if(!s) return { ok: true, empty: true, partial: false, value: null };
+    if(s.charAt(0) === "-" || s.charAt(0) === "+") return { ok: false, empty: false, partial: false, value: null };
+    var dots = 0, i, ch, norm = "";
+    for(i = 0; i < s.length; i++){
+      ch = s.charAt(i);
+      if(ch === "." || ch === ","){
+        dots++;
+        if(dots > 1) return { ok: false, empty: false, partial: false, value: null };
+        norm += ".";
+      } else if(ch >= "0" && ch <= "9") norm += ch;
+      else return { ok: false, empty: false, partial: false, value: null };
+    }
+    if(norm === ".") return { ok: true, empty: false, partial: true, value: null };
+    var partial = norm.charAt(norm.length - 1) === ".";
+    var v = parseFloat(partial ? (norm.slice(0, -1) || "0") : norm);
+    if(!isFinite(v) || v < 0) return { ok: false, empty: false, partial: false, value: null };
+    return { ok: true, empty: false, partial: partial, value: r1(v) };
+  }
+  function sumStringTimes(arr){
+    if(!Array.isArray(arr) || !arr.length) return null;
+    var sum = 0, n = 0, i;
+    for(i = 0; i < arr.length; i++){
+      if(num(arr[i]) && arr[i] >= 0){ sum += arr[i]; n++; }
+    }
+    return n ? r1(sum) : null;
+  }
+  /* Combined time used for scoring: summed string times when present, otherwise the saved p.time. */
+  function recTime(r){
+    r = r || {};
+    if(Array.isArray(r.strings)){
+      var s = sumStringTimes(r.strings);
+      if(s != null) return s;
+    }
+    return num(r.time) ? r.time : null;
+  }
+
   /* registry: qualifier configs add themselves with SQEngine.register(cfg) */
   var REG = {};
   function register(cfg){ REG[cfg.id] = cfg; return cfg; }
@@ -83,7 +127,9 @@
     return { ok: !e.length, runnable: !e.length && cfg.status === "verified", errors: e, warnings: w, rounds: rounds, maxPoints: max };
   }
 
-  /* rec = { par: { <checkKey>: { flag: "within"|"over", time?: number } }, hits: { <zoneId>: count } | null }
+  /* rec = { par: { <checkKey>: { flag: "within"|"over", time?: number, strings?: (number|null)[] } }, hits: { <zoneId>: count } | null }
+     time is the combined stage time. On multi-string parMode "stage" checks the RO may also store per-string times in strings[];
+     recTime() then uses the rounded sum. Older records with only time (no strings) stay valid.
      → { status: "PASS"|"FAIL"|"INCOMPLETE", points, maxPoints, minPoints, short, rounds, hitsTotal, checks[], overPar[], missing[], reasons[], warnings[] } */
   function evaluate(cfg, rec){
     rec = rec || {}; var par = rec.par || {}, hits = rec.hits || null;
@@ -91,8 +137,9 @@
     var reasons = [], warnings = [], over = [], missing = [];
     checks.forEach(function(c){
       var r = par[c.key] || {}, flag = r.flag === "within" || r.flag === "over" ? r.flag : "";
-      var t = num(r.time) ? r.time : null;
+      var t = recTime(r);
       c.flag = flag; c.time = t;
+      if(Array.isArray(r.strings)) c.strings = r.strings.map(function(x){ return num(x) ? x : null; });
       if(!flag) missing.push(c.label + " par");
       if(flag === "over") over.push(c);
       if(t !== null && flag){
@@ -136,7 +183,17 @@
     parChecks(cfg).forEach(function(c){
       var x = pa[c.key] || {}, y = pb[c.key] || {};
       if((x.flag || "") !== (y.flag || "")) out.push({ key: c.key, what: c.label + " par", from: fl(x.flag), to: fl(y.flag) });
-      if((num(x.time) ? x.time : null) !== (num(y.time) ? y.time : null)) out.push({ key: c.key + ".time", what: c.label + " time", from: tm(x.time), to: tm(y.time) });
+      var tx = recTime(x), ty = recTime(y);
+      if(tx !== ty) out.push({ key: c.key + ".time", what: c.label + " time", from: tm(tx), to: tm(ty) });
+      var st = (cfg.stages || []).filter(function(s){ return s.id === c.stage; })[0];
+      var nStr = st && st.parMode === "stage" ? (st.strings || []).length : 0;
+      if(nStr > 1){
+        var ax = Array.isArray(x.strings) ? x.strings : [], ay = Array.isArray(y.strings) ? y.strings : [];
+        for(var i = 0; i < nStr; i++){
+          var a = num(ax[i]) ? ax[i] : null, b = num(ay[i]) ? ay[i] : null;
+          if(a !== b) out.push({ key: c.key + ".str" + (i + 1), what: c.label + " Str " + (i + 1) + " time", from: tm(a), to: tm(b) });
+        }
+      }
     });
     (cfg.zones || []).forEach(function(z){
       var x = ha && num(ha[z.id]) ? ha[z.id] : null, y = hb && num(hb[z.id]) ? hb[z.id] : null;
@@ -168,7 +225,8 @@
   function cloudPrivacyOk(s){ s = String(s); return !CB_RX_KEY.test(s) && s.indexOf("@") < 0 && !/(\+27|[^0-9.]0)[6-8][0-9][ -]?[0-9]{3}[ -]?[0-9]{4}([^0-9]|$)/.test(s) && !/[^0-9.][0-9]{13}/.test(s); }
 
   var api = { SCHEMA: SCHEMA, register: register, get: get, list: list, validate: validate, evaluate: evaluate, parChecks: parChecks, diffRecords: diffRecords,
-    totalRounds: totalRounds, maxPoints: maxPoints, stageRounds: stageRounds, stripPii: stripPii, looksPii: looksPii, cloudClean: cloudClean, cloudPrivacyOk: cloudPrivacyOk };
+    totalRounds: totalRounds, maxPoints: maxPoints, stageRounds: stageRounds, parseTime: parseTime, sumStringTimes: sumStringTimes, recTime: recTime,
+    stripPii: stripPii, looksPii: looksPii, cloudClean: cloudClean, cloudPrivacyOk: cloudPrivacyOk };
   root.SQEngine = api;
   if(typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

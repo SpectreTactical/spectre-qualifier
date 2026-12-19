@@ -52,6 +52,12 @@ function main(){
   assert.strictEqual(byName["Willem Steyn"].result, "INCOMPLETE");
   assert.ok(payload.rows.length >= 8 && payload.rows.length <= 10);
 
+  /* auto-summed string times still score and print from the combined p.time */
+  var summed = E.evaluate(q, { par: { s1: { flag: "within", strings: [1.45, 1.62], time: 3.07 } }, hits: null });
+  assert.strictEqual(summed.checks.filter(function(c){ return c.key === "s1"; })[0].time, 3.07);
+  var legacy = E.evaluate(q, { par: { s1: { flag: "within", time: 3.1 } }, hits: null });
+  assert.strictEqual(legacy.checks.filter(function(c){ return c.key === "s1"; })[0].time, 3.1);
+
   return Pdf.build(payload).then(function(doc){
     var buf = Buffer.from(doc.output("arraybuffer"));
     assert.ok(buf.length > 1000, "PDF too small");

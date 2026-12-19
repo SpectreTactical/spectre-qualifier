@@ -11,7 +11,10 @@
       ".ssdlg{background:#fff;color:#111;border-radius:12px;max-width:440px;width:100%;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,.4);font:16px/1.4 system-ui,Arial,sans-serif}" +
       ".ssdlg p{margin:0 0 14px;white-space:pre-wrap}.ssdlg input{width:100%;box-sizing:border-box;font-size:16px;padding:9px;margin:0 0 14px;border:1px solid #888;border-radius:8px}" +
       ".ssdlg .b{display:flex;gap:10px;justify-content:flex-end}.ssdlg button{font-size:16px;padding:10px 16px;border-radius:8px;border:1px solid #14284b;background:#fff;color:#14284b;min-height:44px}" +
-      ".ssdlg button.ok{background:#14284b;color:#fff}.ssdlg button.ok.danger{background:#b3261e;border-color:#b3261e}@media print{.ssdlg-bg{display:none}}";
+      ".ssdlg button.ok{background:#14284b;color:#fff}.ssdlg button.ok.danger{background:#b3261e;border-color:#b3261e}" +
+      "html[data-theme=dark] .ssdlg{background:#16202e;color:#f3f6fb}html[data-theme=dark] .ssdlg input{background:#0f1824;color:#f3f6fb;border-color:#4a5d78}" +
+      "html[data-theme=dark] .ssdlg button{background:#16202e;color:#f3f6fb;border-color:#4a5d78}html[data-theme=dark] .ssdlg button.ok{background:#2a4a7a;color:#fff;border-color:#2a4a7a}" +
+      "html[data-theme=dark] .ssdlg button.ok.danger{background:#b3261e;border-color:#b3261e}@media print{.ssdlg-bg{display:none}}";
     document.head.appendChild(s); }
   function show(kind, msg, o){ o = o || {};
     var run = function(){ return new Promise(function(res){ addCss();

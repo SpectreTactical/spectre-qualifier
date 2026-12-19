@@ -72,6 +72,67 @@ function looksPii(text){
 }
 function clean(s){ return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
 
+var ARCHIVE_URL = "https://spectretactical.github.io/spectre-scoring/archive.html";
+var MM = 72 / 25.4;
+
+function loadQr(){
+  if(typeof root.qrcode === "function") return root.qrcode;
+  if(isNode()){
+    try{ root.qrcode = require("./qrcode.js"); }catch(e){}
+  }
+  return typeof root.qrcode === "function" ? root.qrcode : null;
+}
+
+function shortOf(label, checks){
+  var i, c;
+  for(i = 0; i < (checks || []).length; i++){
+    c = checks[i];
+    if(label === c.label || label === c.label + " par" || String(label).indexOf(c.label) === 0) return c.short || c.label;
+  }
+  if(/target tally/i.test(label)) return "tally";
+  return "";
+}
+
+function compactWarning(w, checks){
+  w = clean(w);
+  if(!w) return "";
+  if(/^Still to record:/i.test(w) || /^Over par recorded/i.test(w)) return "";
+  var tally = w.match(/^Hit tally is (\d+) but the course is (\d+)/i);
+  if(tally) return "Hit tally: " + tally[1] + " / " + tally[2];
+  var flag = w.match(/^(.+?): time ([0-9.]+) s is (over|within) par /i);
+  if(flag){
+    var code = shortOf(flag[1], checks) || flag[1];
+    return code + ": " + flag[2] + " s marked " + (/over/i.test(flag[3]) ? "within" : "over") + " par";
+  }
+  var miss = w.match(/^(.+?): (negative time|not a number.*|negative count.*|not a whole number)\.?$/i);
+  if(miss){
+    var sc = shortOf(miss[1], checks);
+    return (sc || miss[1]) + ": " + miss[2].replace(/\.$/, "");
+  }
+  return w.replace(/^Warning:\s*/i, "");
+}
+
+/* Compact PDF sub-row notes. Over-par prose is omitted: the red OVER cell already names the stage. */
+function pdfNotes(rec, r, checks, fmtDT){
+  rec = rec || {}; r = r || {}; checks = checks || [];
+  var notes = [];
+  if(rec.history && rec.history.length){
+    notes.push("Corrected " + rec.history.map(function(e){ return typeof fmtDT === "function" ? fmtDT(e.at) : String(e.at || ""); }).filter(Boolean).join(", "));
+  }
+  if(r.tallied && r.minPoints != null && r.points < r.minPoints){
+    notes.push("Points short: " + r.points + " / " + r.minPoints);
+  }
+  if(r.missing && r.missing.length){
+    var codes = r.missing.map(function(m){ return shortOf(m, checks) || (/tally/i.test(m) ? "tally" : m); }).filter(Boolean);
+    if(codes.length) notes.push("Missing: " + codes.join(", "));
+  }
+  (r.warnings || []).forEach(function(w){
+    var c = compactWarning(w, checks);
+    if(c) notes.push(c);
+  });
+  return notes;
+}
+
 /* payload = { match:{name,date,venue}, qual:{name,short,zones,pass,firearm}, checks, rounds, maxPoints, rows, printedAt }
    row = { n, name, divCat, checks:[{flag,time,par}], zones:{id:count}|null, tallied, points, result, notes:[] } */
 function build(payload, opt){
@@ -80,6 +141,7 @@ function build(payload, opt){
   if(typeof root.vpLogo !== "function" && isNode()){
     try{ var logo = require("./vpdf-logo.js"); root.vpLogo = logo.vpLogo; }catch(e){}
   }
+  loadQr();
   return Promise.all([loadJsPdf(), loadFonts(opt.fontBase)]).then(function(pair){
     return render(pair[0], pair[1], payload);
   });
@@ -90,7 +152,9 @@ function render(JsPDF, fonts, P){
   FONTS.forEach(function(n){ doc.addFileToVFS(n + ".ttf", fonts[n]); doc.addFont(n + ".ttf", n, "normal"); });
 
   var pageW = doc.internal.pageSize.getWidth(), pageH = doc.internal.pageSize.getHeight();
-  var L = 28, R = pageW - 28, W = R - L, BOT = pageH - 42;
+  var L = 28, R = pageW - 28, W = R - L;
+  var qrSize = 15 * MM, qrLabelH = 9, qrPad = 8;
+  var BOT = pageH - (qrSize + qrLabelH + qrPad + 10);
   var match = P.match || {}, qual = P.qual || {}, checks = P.checks || [], zones = qual.zones || [], rows = P.rows || [];
   var title = clean(match.name || qual.name || "Qualifier");
   var qName = clean(qual.name || "");
@@ -261,15 +325,18 @@ function render(JsPDF, fonts, P){
   var total = doc.getNumberOfPages();
   var legend = "within par   ·  OVER = over par (fails the course)  ·  DNF = not finished";
   var label = clean(match.name || qual.short || "Qualifier") + "  ·  Qualifier results";
+  var qrX = R - qrSize, qrY = pageH - qrPad - qrLabelH - qrSize;
   for(var p = 1; p <= total; p++){
     doc.setPage(p);
-    ln(L, pageH - 32, R, pageH - 32, C.goldDeep, 1.0);
-    checkMark(L + 4, pageH - 23.2);
-    txt(legend, L + 12, pageH - 20.5, "Barlow-Italic", 6.8, C.foot);
-    txt("Printed " + printed + ".", L, pageH - 11.2, "Barlow-Regular", 6.6, C.muted);
-    txt("RO / MD signature: ______________________", pageW / 2, pageH - 11.2, "Barlow-Regular", 6.8, C.foot, "c");
+    ln(L, qrY - 6, qrX - 10, qrY - 6, C.goldDeep, 1.0);
+    checkMark(L + 4, qrY + 10);
+    txt(legend, L + 12, qrY + 12.6, "Barlow-Italic", 6.8, C.foot);
+    txt("Printed " + printed + ".", L, qrY + qrSize - 2, "Barlow-Regular", 6.6, C.muted);
+    txt("RO / MD signature: ______________________", (L + qrX) / 2, qrY + qrSize - 2, "Barlow-Regular", 6.8, C.foot, "c");
     var right = label + (total > 1 ? "  ·  Page " + p + " of " + total : "");
-    txt(right, R, pageH - 11.2, "Barlow-Regular", 6.6, C.muted, "r");
+    txt(fit(right, "Barlow-Regular", 6.6, qrX - 16 - (L + 220)), qrX - 10, qrY + qrSize - 2, "Barlow-Regular", 6.6, C.muted, "r");
+    drawArchiveQr(doc, qrX, qrY, qrSize);
+    txt("Results archive", qrX + qrSize / 2, qrY + qrSize + 8, "Barlow-Medium", 6.2, C.foot, "c");
   }
 
   doc.setProperties({
@@ -279,6 +346,32 @@ function render(JsPDF, fonts, P){
     creator: "Spectre Qualifier"
   });
   return doc;
+}
+
+function drawArchiveQr(doc, x, y, size){
+  var qrFn = loadQr();
+  fillWhite(doc, x - 1.2, y - 1.2, size + 2.4, size + 2.4);
+  if(!qrFn) return;
+  var qr = qrFn(0, "M");
+  qr.addData(ARCHIVE_URL, "Byte");
+  qr.make();
+  var n = qr.getModuleCount(), quiet = 2, cell = size / (n + quiet * 2);
+  var h = hex(C.navy);
+  doc.setFillColor(h[0], h[1], h[2]);
+  for(var r = 0; r < n; r++){
+    var c = 0;
+    while(c < n){
+      if(!qr.isDark(r, c)){ c++; continue; }
+      var c0 = c;
+      while(c < n && qr.isDark(r, c)) c++;
+      doc.rect(x + (quiet + c0) * cell, y + (quiet + r) * cell, (c - c0) * cell, cell, "F");
+    }
+  }
+  if(typeof doc.link === "function") doc.link(x, y, size, size, { url: ARCHIVE_URL });
+}
+function fillWhite(doc, x, y, w, h){
+  doc.setFillColor(255, 255, 255);
+  doc.rect(x, y, w, h, "F");
 }
 
 function layoutCols(checks, zones, L, R){
@@ -361,7 +454,7 @@ function makeAndSave(payload, toast){
   return build(payload).then(function(doc){ return save(doc, name, toast).then(function(info){ info.doc = doc; info.pages = doc.getNumberOfPages(); return info; }); });
 }
 
-var api = { FONTS: FONTS, build: build, save: save, makeAndSave: makeAndSave, filename: filename, loadJsPdf: loadJsPdf, loadFonts: loadFonts, looksPii: looksPii };
+var api = { FONTS: FONTS, build: build, save: save, makeAndSave: makeAndSave, filename: filename, loadJsPdf: loadJsPdf, loadFonts: loadFonts, looksPii: looksPii, pdfNotes: pdfNotes, ARCHIVE_URL: ARCHIVE_URL };
 root.SQResultsPdf = api;
 if(typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

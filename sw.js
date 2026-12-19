@@ -1,6 +1,6 @@
 /* Spectre Qualifier service worker: caches the app for full offline use. Relative URLs (works from any sub-path).
    build.sh writes sw.js from this file with a cache name taken from the files' hash. */
-var CACHE = "spectre-qualifier-c4fde2dcf26b";
+var CACHE = "spectre-qualifier-4d3bb20188d2";
 var FILES = ["./", "./index.html", "./app.js", "./engine.js", "./reg-core.js", "./firebase-config.js", "./qrcode.js",
   "./qualifiers/fam-tpc.js", "./qualifiers/fbi-pistol.todo.js", "./qualifiers/fbi-shotgun.todo.js",
   "./manifest.webmanifest", "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png",

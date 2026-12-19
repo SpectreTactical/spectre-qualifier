@@ -545,10 +545,7 @@ function resultsPdfPayload(){
   var q = Q(), checks = E.parChecks(q);
   var rows = sortedShooters().map(function(s, i){
     var r = resultOf(s), sc = S.scores[s.id] || {};
-    var notes = (sc.history && sc.history.length ? ["Corrected " + sc.history.map(function(e){ return fmtDT(e.at); }).join(", ")] : [])
-      .concat(r.reasons)
-      .concat(r.status === "INCOMPLETE" ? ["Not finished: " + r.missing.join(", ")] : [])
-      .concat(r.warnings.map(function(w){ return "Warning: " + w; }));
+    var notes = window.SQResultsPdf && SQResultsPdf.pdfNotes ? SQResultsPdf.pdfNotes(sc, r, checks, fmtDT) : [];
     return { n: i + 1, name: shName(s), divCat: [divLabel(s), s.cat, s.cls].filter(Boolean).join(" · "),
       checks: r.checks.map(function(c){ return { flag: c.flag, time: c.time, par: c.par }; }),
       zones: r.zones, tallied: r.tallied, points: r.points, result: r.status, notes: notes };

@@ -22,7 +22,7 @@ First config: Federal Air Marshal TPC (verified course, 19 Dec 2026 build). FBI 
 | `firestore.rules`, `firebase.json` | rules for the qualifier's own project (see below) |
 | `sw.src.js` → `build.sh` → `sw.js` | service worker; run `./build.sh` after any change: the cache name is a hash of the cached files. The Firebase SDK cache is kept across updates. |
 | `indemnity-pdf.js`, `indemnity-form.pdf`, `qrcode.js`, `icons/`, `fonts/`, `manifest.webmanifest` | libraries, club form, icons, Barlow fonts for the results PDF |
-| `results-pdf.js`, `vpdf-logo.js`, `vendor/jspdf.umd.min.js` | A4 landscape results PDF (real text, embedded Barlow, vector logo; no `window.print()`) |
+| `results-pdf.js`, `vpdf-logo.js`, `vendor/jspdf.umd.min.js` | A4 landscape results PDF (real text, embedded Barlow, vector logo, archive QR; no `window.print()`). Sub-rows stay compact: no stage titles, `Points short: 110 / 135`, `Missing: S1, S2, tally`. |
 
 ## Scoring
 Per par check the RO taps **Within par** / **Over par** (optional time; a time that disagrees with the flag is a warning only). Time fields are decimal text inputs (`.` or `,`). On a combined-par stage with more than one string, the RO can enter each string time (`Str 1`, `Str 2`, …); the app stores those in `par[key].strings` and writes the rounded sum to `par[key].time`. Older scores that only have `time` still load. After the last stage: one tally (inner / outer / miss).

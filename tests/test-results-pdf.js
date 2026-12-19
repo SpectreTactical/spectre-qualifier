@@ -16,10 +16,7 @@ function payloadFrom(state){
   var q = E.get("fam-tpc"), checks = E.parChecks(q);
   var rows = sorted(state.shooters).map(function(s, i){
     var rec = state.scores[s.id] || {}, r = E.evaluate(q, rec);
-    var notes = (rec.history && rec.history.length ? ["Corrected " + rec.history.map(function(e){ return fmtDT(e.at); }).join(", ")] : [])
-      .concat(r.reasons)
-      .concat(r.status === "INCOMPLETE" ? ["Not finished: " + r.missing.join(", ")] : [])
-      .concat(r.warnings.map(function(w){ return "Warning: " + w; }));
+    var notes = Pdf.pdfNotes(rec, r, checks, fmtDT);
     return { n: i + 1, name: shName(s), divCat: [divLabel(s), s.cat, s.cls].filter(Boolean).join(" · "),
       checks: r.checks.map(function(c){ return { flag: c.flag, time: c.time, par: c.par }; }),
       zones: r.zones, tallied: r.tallied, points: r.points, result: r.status, notes: notes };
@@ -40,16 +37,20 @@ function main(){
 
   assert.strictEqual(byName["Amina Daniels"].result, "PASS");
   assert.strictEqual(byName["Pieter Botha"].result, "PASS");
+  assert.strictEqual(byName["Amina Daniels"].notes.length, 0);
   assert.strictEqual(byName["Johan van Wyk"].result, "FAIL");
-  assert.ok(byName["Johan van Wyk"].notes.some(function(n){ return /Over par/.test(n); }));
+  assert.strictEqual(byName["Johan van Wyk"].notes.length, 0); /* OVER in the S3 column is enough */
+  assert.ok(!byName["Johan van Wyk"].notes.some(function(n){ return /Over par|Six-Shot|Stage 3/.test(n); }));
   assert.strictEqual(byName["Lerato Mokoena"].result, "FAIL");
-  assert.ok(byName["Lerato Mokoena"].notes.some(function(n){ return /Points short/.test(n); }));
+  assert.ok(byName["Lerato Mokoena"].notes.some(function(n){ return n === "Points short: 110 / 135"; }));
   assert.strictEqual(byName["Hannah Kruger"].result, "PASS");
   assert.ok(byName["Hannah Kruger"].notes.some(function(n){ return /Corrected/.test(n); }));
   assert.strictEqual(byName["Megan Fourie"].result, "PASS");
-  assert.ok(byName["Megan Fourie"].notes.some(function(n){ return /Hit tally/.test(n); }));
+  assert.ok(byName["Megan Fourie"].notes.some(function(n){ return n === "Hit tally: 29 / 30"; }));
   assert.strictEqual(byName["Sipho Dlamini"].result, "FAIL"); /* over par on S5, even though unfinished */
+  assert.ok(byName["Sipho Dlamini"].notes.some(function(n){ return n === "Missing: S6, S7, tally"; }));
   assert.strictEqual(byName["Willem Steyn"].result, "INCOMPLETE");
+  assert.ok(byName["Willem Steyn"].notes.some(function(n){ return /^Missing: S1, S2, S3, S4, S5, S6, S7, tally$/.test(n); }));
   assert.ok(payload.rows.length >= 8 && payload.rows.length <= 10);
 
   /* auto-summed string times still score and print from the combined p.time */
@@ -74,11 +75,15 @@ function main(){
     var text = pdftotext(pdfPath);
     ["FAM TPC Qualifier", "Federal Air Marshal Tactical Pistol Course", "Somerset West Pistol Club",
       "SPECTRE TACTICAL SHOOTING", "PASS = 135+", "Amina Daniels", "Johan van Wyk", "Lerato Mokoena",
-      "Hannah Kruger", "Willem Steyn", "OVER", "PASS", "FAIL", "DNF", "Corrected", "Points short",
+      "Hannah Kruger", "Willem Steyn", "OVER", "PASS", "FAIL", "DNF", "Corrected", "Points short: 110 / 135",
+      "Missing: S1, S2, S3, S4, S5, S6, S7, tally", "Hit tally: 29 / 30", "Results archive",
       "RO / MD signature", "within par", "Page"].forEach(function(s){
       if(s === "Page" && doc.getNumberOfPages() < 2) return;
       assert.ok(text.indexOf(s) >= 0, "pdftotext missing: " + s + "\n---\n" + text);
     });
+    assert.ok(text.indexOf("Over par on Stage") < 0, "PDF must not repeat over-par stage prose\n" + text);
+    assert.ok(text.indexOf("Not finished:") < 0, "PDF must not print verbose Not finished lists\n" + text);
+    assert.ok(text.indexOf("Six-Shot String") < 0 && text.indexOf("Concealed Draw") < 0, "PDF must not print stage titles\n" + text);
     assert.ok(!/@/.test(text), "PDF text must not contain e-mail");
     assert.ok(!/\b0[6-8][0-9]{8}\b/.test(text.replace(/\s/g, "")), "PDF text must not contain a cell number");
     assert.ok(text.indexOf("inner") < 0 || true);

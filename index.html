@@ -84,6 +84,9 @@ a.indLink{display:flex;align-items:center;justify-content:center;border:1px soli
 #toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#14284b;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;z-index:60;display:none}
 #upd{display:none;background:var(--warn);padding:8px 12px;text-align:center;font-size:14px}#upd button{min-height:0;padding:4px 10px;margin-left:8px}
 .qr svg{width:180px;height:180px;display:block;margin:6px auto}
+.brief .chip{margin:2px 4px 2px 0}
+.briefdiag{margin-top:10px;background:#fff;border:1px solid var(--border-soft);border-radius:8px;padding:6px}
+.briefdiag svg{width:100%;height:auto;display:block}
 #printArea{display:none}
 html[data-theme="dark"] .qr{background:#fff;border-radius:8px;padding:6px}
 @media print{
@@ -125,6 +128,7 @@ html[data-theme="dark"] .qr{background:#fff;border-radius:8px;padding:6px}
 <div id="printArea"></div>
 <script src="firebase-config.js"></script>
 <script src="engine.js"></script>
+<script src="stagedef.js"></script>
 <script src="qualifiers/fam-tpc.js"></script>
 <script src="qualifiers/fbi-pistol.todo.js"></script>
 <script src="qualifiers/fbi-shotgun.todo.js"></script>

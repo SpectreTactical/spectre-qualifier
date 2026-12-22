@@ -5,7 +5,7 @@
    Never stored or exported here: e-mail, SA ID numbers, cell numbers, registration edit tokens. */
 (function(){
 "use strict";
-var KEY = "spectreQualifier.v1", REGKEY = "spectreQualifier.reg", E = window.SQEngine;
+var KEY = "spectreQualifier.v1", REGKEY = "spectreQualifier.reg", E = window.SQEngine, SD = window.SQStageDef;
 var CLASSES = [
   ["SSP","Standard Service Pistol","pistol"],["ESP","Enhanced Service Pistol","pistol"],["SCP","Standard Compact Pistol","pistol"],
   ["ECP","Enhanced Compact Pistol","pistol"],["SPP","Standard Subcompact Pistol","pistol"],["EPP","Enhanced Subcompact Pistol","pistol"],
@@ -20,9 +20,13 @@ var FIREARM_GROUPS = { handgun: ["pistol", "revolver"], shotgun: ["shotgun"], ri
 var CATS = "Open, Lady, Junior, Senior, Super Senior";
 
 function newMid(){ var r = new Uint32Array(2); crypto.getRandomValues(r); return "m" + Date.now().toString(36) + r[0].toString(36) + r[1].toString(36).slice(0, 3); } /* cloud backup doc id for this match */
-function blank(){ return { app: "spectre-qualifier", v: 1, mid: newMid(), match: { name: "", date: "", venue: "", qualId: "fam-tpc" }, shooters: [], scores: {}, tab: "match" }; }
+function blank(){ return { app: "spectre-qualifier", v: 1, mid: newMid(), match: { name: "", date: "", venue: "", qualId: "fam-tpc" }, shooters: [], scores: {}, briefing: null, tab: "match" }; }
+function takeBriefing(raw){
+  if(!raw || !SD) return null;
+  try{ return SD.parseObject(raw); }catch(e){ return null; }
+}
 var S = blank();
-try{ var raw = JSON.parse(localStorage.getItem(KEY) || "null"); if(raw && raw.app === "spectre-qualifier") S = Object.assign(blank(), E.stripPii(raw)); }catch(e){}
+try{ var raw = JSON.parse(localStorage.getItem(KEY) || "null"); if(raw && raw.app === "spectre-qualifier"){ S = Object.assign(blank(), E.stripPii(raw)); S.briefing = takeBriefing(raw.briefing); } }catch(e){}
 if(!/^[A-Za-z0-9_-]{4,64}$/.test(String(S.mid || ""))){ S.mid = newMid(); try{ localStorage.setItem(KEY, JSON.stringify(E.stripPii(S))); }catch(e){} }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(E.stripPii(S))); }catch(e){ toast("Could not save on this phone – storage full?"); } try{ cbAfterSave(); }catch(e){} }
 var UI = { cur: null, work: null }; /* cur = shooter id open on the Score tab */
@@ -75,6 +79,7 @@ function render(){
   var q = Q(); $("hdrQ").textContent = q.short + (S.match.name ? " · " + S.match.name : "");
   Array.prototype.forEach.call(document.querySelectorAll("nav button"), function(b){ b.classList.toggle("on", b.dataset.tab === S.tab); });
   var h = S.tab === "match" ? matchTab() : S.tab === "shooters" ? shootersTab() : S.tab === "score" ? scoreTab() : resultsTab();
+  if(S.tab === "score" && S.briefing) h = briefingScoreCard() + h;
   $("app").innerHTML = h; bind();
 }
 $("nav").onclick = function(e){ var b = e.target.closest("button"); if(!b) return; S.tab = b.dataset.tab; if(S.tab !== "score"){ UI.cur = null; UI.work = null; } save(); render(); window.scrollTo(0, 0); };
@@ -92,6 +97,7 @@ function matchTab(){
     (v.errors.length || v.warnings.length ? '<div class="msg warn small">' + v.errors.concat(v.warnings).map(esc).join("<br>") + '</div>' : "") +
     '<ul class="plain small" style="margin-top:6px">' + q.stages.map(function(st){ return '<li><b>' + st.n + '. ' + esc(st.title) + '</b> · ' + E.stageRounds(st) + ' rds · ' + (st.parMode === "string" ? "par per string: " + st.strings.map(function(x){ return fp(x.par) + " s"; }).join(" / ") : "par " + fp(st.par) + " s" + (st.strings.length > 1 ? " (" + st.strings.length + " strings combined)" : "")) + '</li>'; }).join("") + '</ul>' +
     '<p class="tiny muted">Source: ' + esc(q.source) + '</p></div>';
+  h += briefingCard();
   h += hostCard(); h += '<div class="card"><h2>Shooter registration (online)</h2><div id="regBox">' + regInner() + '</div></div>';
   h += '<div class="card"><h2>This phone</h2><p class="small muted">Scores live on this phone. A signed-in match director also gets an automatic cloud backup (scores and names only, never ID, cell numbers or e-mails). Still save a backup file after each squad.</p>' + (window.sqFirebaseReady() ? '<div class="small" id="cbStat">' + cbStatText() + '</div>' : "") +
     '<div class="grid2"><button type="button" id="bkSave">Save backup file</button><button type="button" id="bkLoad">Load backup file…</button></div>' +
@@ -105,10 +111,59 @@ function bindMatch(){
   $("bkSave").onclick = function(){ var d = E.stripPii(backupObj()); download(slug(S.match.name || "qualifier") + "-backup.json", d); };
   $("bkLoad").onclick = function(){ $("bkFile").click(); };
   $("bkFile").onchange = function(){ var f = this.files[0]; if(!f) return; f.text().then(function(t){ var d = JSON.parse(t); if(!d || d.app !== "spectre-qualifier" || d.kind !== "backup") throw new Error("That is not a Spectre Qualifier backup file.");
-    return uiConfirm("Replace everything on this phone with the backup \"" + (d.match && d.match.name || "unnamed") + "\" (" + (d.shooters || []).length + " shooters)?", { ok: "Replace" }).then(function(ok){ if(!ok) return; d = E.stripPii(d); S.mid = /^[A-Za-z0-9_-]{4,64}$/.test(String(d.mid || "")) ? d.mid : newMid(); S.match = d.match || blank().match; S.shooters = d.shooters || []; S.scores = d.scores || {}; save(); render(); toast("Backup loaded"); }); })
+    return uiConfirm("Replace everything on this phone with the backup \"" + (d.match && d.match.name || "unnamed") + "\" (" + (d.shooters || []).length + " shooters)?", { ok: "Replace" }).then(function(ok){ if(!ok) return; d = E.stripPii(d); S.mid = /^[A-Za-z0-9_-]{4,64}$/.test(String(d.mid || "")) ? d.mid : newMid(); S.match = d.match || blank().match; S.shooters = d.shooters || []; S.scores = d.scores || {}; S.briefing = takeBriefing(d.briefing); save(); render(); toast("Backup loaded"); }); })
     .catch(function(e){ uiAlert("Could not load the file: " + e.message); }); this.value = ""; };
   $("newMatch").onclick = function(){ uiConfirm("Clear this phone and start a new match? Save a backup file first – this cannot be undone.", { ok: "Clear", danger: true }).then(function(ok){ if(!ok) return; var t = S.tab; S = blank(); S.tab = t; save(); render(); }); };
+  bindBriefing();
   hostBind(); regBind();
+}
+
+/* Stage Designer hand-off: briefing only. Never changes the verified qualifier scoring config. */
+function briefingCard(){
+  var h = '<div class="card" id="briefCard"><h2>Stage briefing</h2>' +
+    '<p class="small muted">Import a Stage Designer definition (file or <code>#stagedef=</code> link). Shooters and ROs see the summary and diagram. This does not change how a verified qualifier is scored.</p>';
+  if(S.briefing) h += SD.briefingHTML(S.briefing, esc);
+  else h += '<p class="small muted">No stage definition imported yet.</p>';
+  h += '<div class="grid2" style="margin-top:8px"><button type="button" id="sdLoad">Import stage file…</button>' +
+    (S.briefing ? '<button type="button" class="danger" id="sdClear">Clear briefing</button>' : '<button type="button" id="sdPaste">Paste stage link…</button>') + '</div>' +
+    (S.briefing ? '<button type="button" class="wide" style="margin-top:8px" id="sdPaste">Paste stage link…</button>' : "") +
+    '<input type="file" id="sdFile" accept=".json,application/json" hidden></div>';
+  return h;
+}
+function applyBriefing(def, how){
+  S.briefing = def; save(); S.tab = "match"; render();
+  toast("Stage briefing imported" + (how ? " from " + how : ""));
+}
+function importStageText(txt, how){
+  try{ applyBriefing(SD.parseJSON(txt), how); }
+  catch(e){ uiAlert("Could not import the stage definition: " + e.message); }
+}
+function importStageHash(hash, how){
+  return SD.decodeHash(hash).then(function(def){ applyBriefing(def, how || "link"); }, function(e){ uiAlert("Could not import the stage link: " + e.message); });
+}
+function bindBriefing(){
+  var f = $("sdFile"), load = $("sdLoad"), paste = $("sdPaste"), clr = $("sdClear");
+  if(load) load.onclick = function(){ f.click(); };
+  if(f) f.onchange = function(){
+    var file = this.files[0]; if(!file) return;
+    file.text().then(function(t){ importStageText(t, "file"); }).catch(function(e){ uiAlert("Could not read the file: " + e.message); });
+    this.value = "";
+  };
+  if(paste) paste.onclick = function(){
+    uiPrompt("Paste a Stage Designer link or #stagedef= payload").then(function(v){
+      v = String(v || "").trim(); if(!v) return;
+      var hash = v.indexOf("#") >= 0 ? v.slice(v.indexOf("#")) : (v.indexOf("stagedef=") === 0 ? "#" + v : v);
+      if(hash.charAt(0) !== "#") hash = "#stagedef=" + hash.replace(/^#/, "");
+      importStageHash(hash, "link");
+    });
+  };
+  if(clr) clr.onclick = function(){ uiConfirm("Clear the imported stage briefing from this phone?", { ok: "Clear" }).then(function(ok){ if(!ok) return; S.briefing = null; save(); render(); }); };
+}
+function consumeStageHash(){
+  if(!SD || !location.hash || !/^#stagedef=/i.test(location.hash)) return Promise.resolve(false);
+  var hash = location.hash;
+  try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
+  return importStageHash(hash, "link").then(function(){ return true; });
 }
 
 /* ------------------------------ Online registration (organiser side) ------------------------------ */
@@ -350,7 +405,7 @@ function regImport(){
 /* ------------------------------ Shooters tab ------------------------------ */
 function shootersTab(){
   var list = sortedShooters(), last = null;
-  var h = '<div class="card"><div class="row"><h1 class="grow">Shooters (' + list.length + ')</h1><button type="button" class="primary" id="addSh">+ Add shooter</button></div>' +
+  var h = (S.briefing ? briefingScoreCard() : "") + '<div class="card"><div class="row"><h1 class="grow">Shooters (' + list.length + ')</h1><button type="button" class="primary" id="addSh">+ Add shooter</button></div>' +
     (list.length ? "" : '<p class="small muted">No shooters yet. Import them from the online registration (Match tab), or add walk-ins here.</p>') + '<ul class="plain">';
   list.forEach(function(s){ if(s.squad !== last){ last = s.squad; h += '<li class="tiny muted" style="padding-top:12px"><b>' + esc(s.squad || "No squad") + '</b></li>'; }
     var r = resultOf(s); h += '<li class="row"><span class="grow"><b>' + esc(shName(s)) + '</b><br><span class="small muted">' + esc([divLabel(s), s.cat, s.cls, s.visitor ? "Visitor" : s.member ? "SWPC " + s.member : ""].filter(Boolean).join(" · ")) + '</span></span><span class="chip ' + r.status + '">' + r.status + '</span><button type="button" data-edit="' + s.id + '">Edit</button></li>'; });
@@ -385,6 +440,10 @@ function shooterForm(s){
 }
 
 /* ------------------------------ Score tab ------------------------------ */
+function briefingScoreCard(){
+  if(!S.briefing || !SD) return "";
+  return '<div class="card" id="scoreBrief"><h2>Stage briefing</h2>' + SD.briefingHTML(S.briefing, esc) + "</div>";
+}
 function scoreTab(){
   var q = Q();
   if(!E.validate(q).runnable) return '<div class="card msg err">' + esc(q.name) + ' is not verified and cannot be scored.</div>';
@@ -607,7 +666,7 @@ function cbSite(){ if(window.SQ_FIREBASE_TEST) return true; return location.prot
 function cbEnabled(){ return !!(window.sqFirebaseReady() && cbSite() && hostOn()); }
 function cbHasMatch(){ return S.shooters.length > 0 || Object.keys(S.scores).length > 0; }
 function cbHash(s){ var h = 2166136261; for(var i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + "." + s.length; }
-function backupObj(){ return { app: "spectre-qualifier", kind: "backup", v: 1, savedAt: new Date().toISOString(), mid: S.mid, match: S.match, shooters: S.shooters, scores: S.scores }; }
+function backupObj(){ return { app: "spectre-qualifier", kind: "backup", v: 1, savedAt: new Date().toISOString(), mid: S.mid, match: S.match, shooters: S.shooters, scores: S.scores, briefing: S.briefing || null }; }
 function cbScrub(o){ return E.cloudClean(E.stripPii(typeof stripIdCell === "function" ? stripIdCell(o) : o)); }
 function cbBuild(src){
   var b = cbScrub(clone(src || backupObj())), m = b.match || {};
@@ -687,9 +746,11 @@ if("serviceWorker" in navigator && location.protocol !== "file:"){
   var reloaded = false; navigator.serviceWorker.addEventListener("controllerchange", function(){ if(reloaded || !$("upd").style.display || $("upd").style.display === "none") return; reloaded = true; location.reload(); });
 }
 function regLoadNow(){ if(!REG.code) return Promise.resolve(null); return fbT().then(function(t){ REGRT.uid = t.refreshUid ? t.refreshUid() : t.uid; return t.F.getDoc(t.F.doc(t.db, "regs", REG.code)).then(function(d){ REGRT.reg = d.exists() ? d.data() : null; REGRT.err = d.exists() ? "" : "No registration with that code."; if(typeof render === "function") render(); else regPaint(); return REGRT.reg; }); }); }
-if(window.SQ_TEST_HOOKS === true) window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, resultsPdfPayload: resultsPdfPayload, downloadResultsPdf: downloadResultsPdf, importRegs: regImport, cloud: { run: cbRun, build: cbBuild, get state(){ return { CB: CB, CBRT: CBRT }; } }, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
+if(window.SQ_TEST_HOOKS === true) window.SQAPP = { get state(){ return S; }, evaluate: function(id){ var s = S.shooters.filter(function(x){ return x.id === id; })[0]; return s ? resultOf(s) : null; }, resultsJSON: resultsJSON, resultsPdfPayload: resultsPdfPayload, downloadResultsPdf: downloadResultsPdf, importRegs: regImport, importStageText: importStageText, importStageHash: importStageHash, consumeStageHash: consumeStageHash, cloud: { run: cbRun, build: cbBuild, get state(){ return { CB: CB, CBRT: CBRT }; } }, reg: function(){ return { REG: REG, REGRT: REGRT, create: regCreate, loadNow: regLoadNow, open: function(code){ code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6,8}$/.test(code)) return Promise.reject(new Error("Enter the registration code.")); regUnwatch(); REG = { code: code }; regSaveLocal(); REGRT.reg = null; REGRT.entries = []; regWatch(); if(typeof render === "function") render(); else regPaint(); return Promise.resolve(code); } }; }, host: { get state(){ return HOST; }, on: hostOn, refresh: hostRefresh, claim: regClaim, release: regRelease } };
 if($("themeB")) $("themeB").onclick = function(){ applyTheme(currentTheme() === "dark" ? "light" : "dark"); };
 applyTheme(currentTheme());
 if(window.sqFirebaseReady()) hostRefresh().then(function(){ if(S.tab === "match") render(); });
 render();
+consumeStageHash();
+window.addEventListener("hashchange", function(){ consumeStageHash(); });
 })();

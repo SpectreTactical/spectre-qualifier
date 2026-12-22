@@ -1,0 +1,23 @@
+{
+  "kind": "stagedef",
+  "v": 1,
+  "stage": {
+    "title": "Bay 3 – Draw and move",
+    "subtitle": "Handgun · CQ",
+    "firearms": ["Handgun"],
+    "parTime": 12.5,
+    "limited": true,
+    "cover": true
+  },
+  "summary": {
+    "targets": { "paper": 4, "steel": 2, "noshoot": 1 },
+    "rounds": 12,
+    "roundsNote": "Limited: 12 designated rounds"
+  },
+  "rules": [
+    "Start facing uprange, wrists below belt.",
+    "Cover bonus applies.",
+    "No-shoot hits are penalised."
+  ],
+  "thumb": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 80\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#f4f6f9\"/><rect x=\"18\" y=\"14\" width=\"16\" height=\"22\" fill=\"#c4a574\"/><circle cx=\"70\" cy=\"28\" r=\"8\" fill=\"#888\"/><text x=\"8\" y=\"72\" font-size=\"8\" fill=\"#14284b\">DOWNRANGE</text></svg>"
+}
